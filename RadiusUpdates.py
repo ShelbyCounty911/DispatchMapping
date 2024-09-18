@@ -82,6 +82,11 @@ def check_profile(prof):
                 portal_conn = create_profile(url, username, password, prof)
                 print(f"Profile '{prof}' created and saved successfully.")
 
+            # Catch scenarios where the profile name given did not match what the script was looking for
+            else:
+                print(f"Failed to create profile named {prof}. This script specifically requires a profile named "
+                      f"'agol' for ArcGIS Online and one named 'portal' for Portal")
+
     except Exception as e:
         print(f"Failed to create profile {prof}: ", e)
 
@@ -97,10 +102,12 @@ def validate_connection(prof):
 
             # Check if the profile has successfully loaded by verifying user information
             if gis.users.me:
-                print("Connection to ArcGIS Online is valid.")
+                print("Connection to ArcGIS Online is valid. Proceeding...")
                 return True
             else:
-                print("Access verification failed.")
+                print("Could not connect to ArcGIS Online. Make sure that the '.arcgisprofile' file under "
+                      "'C:\\Users\\<User>' has the appropriate permissions. If not, delete the profile and re-run this "
+                      "script")
                 return False
 
         # Then do the same for Portal
@@ -111,11 +118,18 @@ def validate_connection(prof):
 
             # Check if the profile has successfully loaded by verifying user information
             if gis.users.me:
-                print("Connection to Portal is valid.")
+                print("Connection to Portal is valid. Proceeding...")
                 return True
             else:
-                print("Access verification failed.")
+                print("Could not connect to Portal. Make sure that the '.arcgisprofile' file under "
+                      "'C:\\Users\\<User>' has the appropriate permissions. If not, delete the profile and re-run "
+                      "this script. Note that single-sign-on credentials will need to be verified through the SSO "
+                      "provider")
                 return False
+
+        # Catch scenarios where the profile name given did not match what the script was looking for
+        else:
+            print(f"Could not verify connectivity to either ArcGIS Online or Portal using the profile {prof}.")
 
     except Exception as e:
         print(f"An error occurred: {e}")
@@ -123,78 +137,88 @@ def validate_connection(prof):
 
 
 # Step 1: Verify that both the ArcGIS Online and Portal profiles exist. If not, create them
+print("Step 1: Verify existence of ArcGIS Online and Portal credentials (arcgis profiles)")
 check_profile("agol")
 check_profile("portal")
 
 
 # Step 2: Verify that the connection to both profiles is valid. Return the connection if valid
+print("Step 2: Verify connectivity to ArcGIS Online and Portal")
 validate_connection("agol")
 validate_connection("portal")
 
 
-def list_services(prof):
+def check_hosted_locator(prof):
     """Connect to the ArcGIS Portal using a saved profile and list all services"""
     try:
         # Load the saved profile
         gis = GIS(profile=prof)
 
-        # Search for all services in the hosting server
-        search_result = gis.content.search(query='type:Geocode Service', item_type='Service', max_items=1000)
+        # Return list of all geocode services in the hosting server
+        search_result = gis.content.search(query='type:Geocode Service', item_type='Service', max_items=50)
 
-        # Print the list of services
-        if search_result:
-            print(f"Found {len(search_result)} services:")
-            for item in search_result:
-                # print(f"Title: {item.title}, URL: {item.url}")
-                return search_result
+        # Search list for a specified name
+        list_search = [sv_name for sv_name in search_result if
+                       re.search(pattern=text_search_name, string=str(sv_name), flags=re.IGNORECASE)]
+
+        # Catch the None scenario for results
+        if len(list_search) == 0 or list_search is None:
+            # Then see if a geocode service with that name exists
+            print(f"No geocode services found in {portal_url}")
+            print("Exiting tool...")
+
+        # Catch  the "too many" scenario for results
+        elif len(list_search) > 1:
+            print(f"More than one geocode services with a name similar to {text_search_name} found. "
+                  f"Make the names of these services more unique or make the search code word more exclusive")
+            print("Exiting tool...")
+
         else:
-            print("No services found.")
+            return list_search[0]
 
     except Exception as e:
         print(f"An error occurred: {e}")
 
 
-def check_locator_service(prof):
-    """Check if there are locator services within the specified ArcGIS Server"""
-    # Set list search parameters. Needed to search for geocode services with the specified name
-    services_list = [item for item in list_services(prof)]
-
-    list_search = [sv_name for sv_name in services_list if
-                   re.search(pattern=text_search_name, string=str(sv_name), flags=re.IGNORECASE)]
-
-    # First look for any geocode services in the server
-    if len(list_search) == 0:
-        # Then see if a geocode service with that name exists
-        print(f"No geocode services found in {portal_url}")
-        print("Exiting tool...")
-
-    elif len(list_search) > 1:
-        print(f"More than one geocode services with a name similar to {text_search_name} found. "
-              f"Make the names of these services more unique or make the search code word more exclusive")
-        print("Exiting tool...")
-
-    else:
-        return list_search[0]
-
-
 # Step 3: Search for and find all relevant locators both in the local file system and the hosting server
-locator = check_locator_service("portal")
+print("Step 3: Find locator(s) on hosting server")
+locator = check_hosted_locator("portal")
 print(f"Hosted locator found: {locator}")
 
 
-# !!!CONTINUE HERE!!!
-def check_locator_file(path, name):
+def check_local_locator(searchpath, searchname):
     """Find locator files locally. No need to load the files. We're only verifying their existence here"""
-    for root, dirs, files in os.walk(path):
-        if name in files:
-            print(f"Found {name} locally in {os.path.join(root, name)}")
-            return os.path.join(root, name)
 
-    print("File not found")
-    return None
+    # Make sure that we're finding a match with the file type
+    if not searchname.endswith(".loc"):
 
+        searchname = searchname + ".loc"    # Attach the file type if not already provided in the name
 
+        # Use os.walk to list all files in the given directory
+        for path, dirnames, filenames in os.walk(searchpath):
 
+            # If a perfect match is found, return it as a full path + file name + file type
+            if searchname in filenames:
+                loc = os.path.join(path, searchname)
+                print(f"Local locator found: {loc}")
+                return loc  # Returned as a string
+
+            #IDEA: Use re.search to find partial matches and ask the user if they want to pick one & continue
+
+            else:
+                print("File not found")
+    else:
+        # Use the same logic as before, but this time, the script is assuming that searchname includes the file type
+        for path, dirnames, filenames in os.walk(searchpath):
+            if searchname in filenames:
+                loc = os.path.join(path, searchname)
+                print(f"Local locator found: {loc}")
+                return loc
+            else:
+                print("File not found")
+
+# CONTINUE HERE
+check_local_locator(locator_folder, locator_name)
 
 
 
