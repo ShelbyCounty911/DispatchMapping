@@ -13,8 +13,8 @@ import os
 agol_url = 'https://scecd.maps.arcgis.com'
 portal_url = 'https://arcgis.shelbycounty911.org/portal'
 text_search_name = r"StreetAddressStandalone"  # Name of the geocode service in ArcGIS Server. Not case-sensitive
-locator_folder = r"\\10.10.30.59\gis\Locators"
-locator_name = "StreetAddressStandalone"
+# locator_folder = r"\\10.10.30.59\gis\Locators"
+# locator_name = "StreetAddressStandalone"
 default_agol_username = "Brunoblanco"
 default_portal_username = "sc911admin"
 
@@ -141,7 +141,6 @@ print("Step 1: Verify existence of ArcGIS Online and Portal credentials (arcgis 
 check_profile("agol")
 check_profile("portal")
 
-
 # Step 2: Verify that the connection to both profiles is valid. Return the connection if valid
 print("Step 2: Verify connectivity to ArcGIS Online and Portal")
 validate_connection("agol")
@@ -169,7 +168,7 @@ def check_hosted_locator(prof):
 
         # Catch  the "too many" scenario for results
         elif len(list_search) > 1:
-            print(f"More than one geocode services with a name similar to {text_search_name} found. "
+            print(f"More than one geocode service with a name similar to {text_search_name} found. "
                   f"Make the names of these services more unique or make the search code word more exclusive")
             print("Exiting tool...")
 
@@ -186,41 +185,32 @@ locator = check_hosted_locator("portal")
 print(f"Hosted locator found: {locator}")
 
 
-def check_local_locator(searchpath, searchname):
+def check_local_locator(searchpath, searchname, filetype):
     """Find locator files locally. No need to load the files. We're only verifying their existence here"""
 
-    # Make sure that we're finding a match with the file type
-    if not searchname.endswith(".loc"):
-
-        searchname = searchname + ".loc"    # Attach the file type if not already provided in the name
-
-        # Use os.walk to list all files in the given directory
+    # If the provided locator name has a file type, find a match and return it
+    if searchname.endswith(filetype):
         for path, dirnames, filenames in os.walk(searchpath):
+            loc = os.path.join(path, searchname)
+            full_loc = loc + filetype
+            print(f"Local locator found: {full_loc}")
+            return full_loc  # Returned as a string
 
-            # If a perfect match is found, return it as a full path + file name + file type
-            if searchname in filenames:
-                loc = os.path.join(path, searchname)
-                print(f"Local locator found: {loc}")
-                return loc  # Returned as a string
+    # If no file type is provided, do the same but append a file type
+    elif not searchname.endswith(filetype):
+        for path, dirnames, filenames in os.walk(searchpath):
+            loc = os.path.join(path, searchname)
+            full_loc = loc + filetype
+            print(f"Local locator found: {full_loc}")
+            return full_loc  # Returned as a string
 
-            #IDEA: Use re.search to find partial matches and ask the user if they want to pick one & continue
-
-            else:
-                print("File not found")
     else:
-        # Use the same logic as before, but this time, the script is assuming that searchname includes the file type
-        for path, dirnames, filenames in os.walk(searchpath):
-            if searchname in filenames:
-                loc = os.path.join(path, searchname)
-                print(f"Local locator found: {loc}")
-                return loc
-            else:
-                print("File not found")
+        print(f"Could not find {searchname} locator in {searchpath}.")
+
 
 # CONTINUE HERE
-check_local_locator(locator_folder, locator_name)
-
-
+check_local_locator(searchpath=r"\\10.10.30.59\gis\Locators", searchname="StreetAddressStandalone", filetype=".loc")
+check_local_locator(searchpath=r"\\10.10.30.59\gis\Locators", searchname="StreetAddressStandalone", filetype=".loz")
 
 # locator_path = locator_folder + "\RadiusComposite.loc"
 # sd_draft_path = locator_folder + "\RadiusComposite.sddraft"
