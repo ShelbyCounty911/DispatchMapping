@@ -79,7 +79,6 @@ def check_profile(prof):
 
                 # Now create the profile
                 create_profile(url, username, password, prof)
-                portal_conn = create_profile(url, username, password, prof)
                 print(f"Profile '{prof}' created and saved successfully.")
 
             # Catch scenarios where the profile name given did not match what the script was looking for
@@ -95,39 +94,20 @@ def validate_connection(prof):
     """Validate connection using a saved ArcGIS profile"""
     try:
         # Verify connectivity for ArcGIS Online first (looking for "agol")
-        if re.search(pattern=r'agol', string=prof, flags=re.IGNORECASE):
+        if re.search(pattern=prof, string=prof, flags=re.IGNORECASE):
 
             # Load the profile
             gis = GIS(profile=prof)
 
             # Check if the profile has successfully loaded by verifying user information
             if gis.users.me:
-                print("Connection to ArcGIS Online is valid. Proceeding...")
+                print(f"Connection to {prof} is valid. Proceeding...")
                 return True
             else:
-                print("Could not connect to ArcGIS Online. Make sure that the '.arcgisprofile' file under "
-                      "'C:\\Users\\<User>' has the appropriate permissions. If not, delete the profile and re-run this "
-                      "script")
+                print(f"Could not connect to {prof}. Make sure that the '.arcgisprofile' file under "
+                      f"'C:\\Users\\<User>' has the appropriate permissions. If not, delete the profile and re-run this"
+                      f" script")
                 return False
-
-        # Then do the same for Portal
-        elif re.search(pattern=r'portal', string=prof, flags=re.IGNORECASE):
-
-            # Load the profile
-            gis = GIS(profile=prof)
-
-            # Check if the profile has successfully loaded by verifying user information
-            if gis.users.me:
-                print("Connection to Portal is valid. Proceeding...")
-                return True
-            else:
-                print("Could not connect to Portal. Make sure that the '.arcgisprofile' file under "
-                      "'C:\\Users\\<User>' has the appropriate permissions. If not, delete the profile and re-run "
-                      "this script. Note that single-sign-on credentials will need to be verified through the SSO "
-                      "provider")
-                return False
-
-        # Catch scenarios where the profile name given did not match what the script was looking for
         else:
             print(f"Could not verify connectivity to either ArcGIS Online or Portal using the profile {prof}.")
 
@@ -192,7 +172,7 @@ def check_local_locator(searchpath, searchname, filetype):
     if searchname.endswith(filetype):
         for path, dirnames, filenames in os.walk(searchpath):
             loc = os.path.join(path, searchname)
-            full_loc = loc + filetype
+            full_loc = loc
             print(f"Local locator found: {full_loc}")
             return full_loc  # Returned as a string
 
