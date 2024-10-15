@@ -1,5 +1,5 @@
 # Script that checks for the existence of locators and creates them if necessary. It rebuilds them as well.
-# By Bruno Blanco for Shelby County 9-1-1, TN
+# By Bruno Blanco for Shelby County TN Emergency Communications District
 
 
 #####  THIS SCRIPT IS A WORK IN PROGRESS #####
@@ -7,6 +7,7 @@
 import re
 from arcgis.gis import GIS
 import os
+import arcpy
 
 # Set parameters that are needed throughout the script
 # locator_url = 'https://arcgis.shelbycounty911.org/server/rest/services/Radius_Locator/GeocodeServer'
@@ -17,6 +18,10 @@ text_search_name = r"StreetAddressStandalone"  # Name of the geocode service in 
 # locator_name = "StreetAddressStandalone"
 default_agol_username = "Brunoblanco"
 default_portal_username = "sc911admin"
+local_gdb_dir = r"\\10.10.30.59\gis\Locators\Data"
+local_gdb_name = r"LocatorData.gdb"
+agol_profile_name = 'agol'
+portal_profile_name = 'portal'
 
 
 def profile_exists(prof_name):
@@ -49,7 +54,7 @@ def check_profile(prof):
     try:
         # If found, return success message, and proceed
         if profile_exists(prof) is True:
-            print(f"The profile '{prof}' already exists \U0001F44D. Proceeding...")  # that's a thumbs up in unicode!
+            print(f"The profile '{prof}' already exists \U0001F44D.")  # that's a thumbs up in unicode!
 
         # If not found, create it using the create_profile function that was previously set
         else:
@@ -101,7 +106,7 @@ def validate_connection(prof):
 
             # Check if the profile has successfully loaded by verifying user information
             if gis.users.me:
-                print(f"Connection to {prof} is valid. Proceeding...")
+                print(f"Connection to {prof} is valid")
                 return True
             else:
                 print(f"Could not connect to {prof}. Make sure that the '.arcgisprofile' file under "
@@ -117,18 +122,20 @@ def validate_connection(prof):
 
 
 # Step 1: Verify that both the ArcGIS Online and Portal profiles exist. If not, create them
-print("Step 1: Verify existence of ArcGIS Online and Portal credentials (arcgis profiles)")
+print("Step 1: Verify existence of ArcGIS Online and Portal credentials (arcgis profiles)...")
 check_profile("agol")
 check_profile("portal")
+print(" ")  # Printing space for legibility of returned text
 
 # Step 2: Verify that the connection to both profiles is valid. Return the connection if valid
-print("Step 2: Verify connectivity to ArcGIS Online and Portal")
+print("Step 2: Verify connectivity to ArcGIS Online and Portal...")
 validate_connection("agol")
 validate_connection("portal")
+print(" ")  # Printing space for legibility of returned text
 
 
 def check_hosted_locator(prof):
-    """Connect to the ArcGIS Portal using a saved profile and list all services"""
+    """Connect to the ArcGIS Portal using a saved profile and find geocoding services"""
     try:
         # Load the saved profile
         gis = GIS(profile=prof)
@@ -159,12 +166,6 @@ def check_hosted_locator(prof):
         print(f"An error occurred: {e}")
 
 
-# Step 3: Search for and find all relevant locators both in the local file system and the hosting server
-print("Step 3: Find locator(s) on hosting server")
-locator = check_hosted_locator("portal")
-print(f"Hosted locator found: {locator}")
-
-
 def check_local_locator(searchpath, searchname, filetype):
     """Find locator files locally. No need to load the files. We're only verifying their existence here"""
 
@@ -173,7 +174,6 @@ def check_local_locator(searchpath, searchname, filetype):
         for path, dirnames, filenames in os.walk(searchpath):
             loc = os.path.join(path, searchname)
             full_loc = loc
-            print(f"Local locator found: {full_loc}")
             return full_loc  # Returned as a string
 
     # If no file type is provided, do the same but append a file type
@@ -181,16 +181,84 @@ def check_local_locator(searchpath, searchname, filetype):
         for path, dirnames, filenames in os.walk(searchpath):
             loc = os.path.join(path, searchname)
             full_loc = loc + filetype
-            print(f"Local locator found: {full_loc}")
             return full_loc  # Returned as a string
 
     else:
         print(f"Could not find {searchname} locator in {searchpath}.")
 
 
-# CONTINUE HERE
-check_local_locator(searchpath=r"\\10.10.30.59\gis\Locators", searchname="StreetAddressStandalone", filetype=".loc")
-check_local_locator(searchpath=r"\\10.10.30.59\gis\Locators", searchname="StreetAddressStandalone", filetype=".loz")
+# Step 3: Search for and find all relevant locators both in the local file system and the hosting server
+print("Step 3: Find locator(s) on hosting server...")
+hosted_locator = check_hosted_locator("portal")
+local_locator = check_local_locator(searchpath=r"\\10.10.30.59\gis\Locators", searchname="StreetAddressStandalone",
+                                    filetype=".loc")
+print(f"Hosted locator found: {hosted_locator}")
+print(f"Local locator found: {local_locator}")
+print(" ")  # Printing space for legibility of returned text
+
+
+def check_hosted_layer(prof, item_id):
+    """Check for the hosted layers that are needed to build geocoders"""
+    # Note: 'prof' is included here to allow the user to download any data that lives in portal too
+
+    # Load the saved profile
+    gis = GIS(profile=prof)
+
+    try:
+        # Get item based on the item id
+        item = gis.content.get(item_id)
+
+        # Print and return the item if it exists. Return error otherwise
+        if "layers" in item:
+            for layer in item.layers:
+                print(f"Layer to download locally: {layer.properties.name} (Item ID: {item_id})")
+                return item
+        else:
+            print(f"Error getting layer with item id: '{item_id}'")
+
+    except Exception as e:
+        print(f"An error occurred: {e}")
+
+
+def download_files(path, gdb_name, layer_name, item_id):
+    """Verify that the local gdb and layers exist. Create if not"""
+
+    # Load the saved profile
+    item = check_hosted_layer(prof=agol_profile_name, item_id=ssap_itemid)
+
+    # Concatenate all path elements
+    gdb_path = os.path.join(path, gdb_name)
+    layer_path = f"{gdb_path}\\{layer_name}"
+
+    try:  # Note: DO NOT create an empty layer in this step if it does not already exist. That's handled elsewhere
+
+        # First make sure that the gdb exists. Create it if not
+        if not arcpy.Exists(gdb_path):
+            print(f"'{gdb_path}' does not exist. Creating it...")
+            arcpy.CreateFileGDB_management(path, gdb_name)
+
+
+
+        # else:  # The gdb exists by definition in this step. No need to account for it
+        #     # Proceed to  check the layer name
+        #     if arcpy.Exists(layer_path):
+        #         print(f"'{layer_path}' already exists.")
+        #         return layer_path
+        #     else:
+        #         print(f"'{layer_path}' does not exist.")
+
+    except Exception as e:
+        print(f"An error occurred: {e}")
+
+
+# Step 5: Verify existence of local gdb and layers
+print("Step 5: Verify existence of local file gdb and layers...")
+download_files(path=local_gdb_dir, gdb_name=local_gdb_name, layer_name="AddressPoints",
+               item_id='ab59956e886f403e8f427c2d675af4c3')
+download_files(path=local_gdb_dir, gdb_name=local_gdb_name, layer_name="RoadCenterlines",
+               item_id='075860be1be94e8785afd6da1b75944e')
+print(" ")  # Printing space for legibility of returned text
+
 
 # locator_path = locator_folder + "\RadiusComposite.loc"
 # sd_draft_path = locator_folder + "\RadiusComposite.sddraft"
