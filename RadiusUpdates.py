@@ -1,13 +1,13 @@
 # Script that checks for the existence of locators and creates them if necessary. It rebuilds them as well.
 # By Bruno Blanco for Shelby County TN Emergency Communications District
 
-
 #####  THIS SCRIPT IS A WORK IN PROGRESS #####
-
 import re
+from arcgis.features import FeatureLayerCollection
 from arcgis.gis import GIS
 import os
 import arcpy
+import getpass
 
 # Set parameters that are needed throughout the script
 # locator_url = 'https://arcgis.shelbycounty911.org/server/rest/services/Radius_Locator/GeocodeServer'
@@ -16,8 +16,8 @@ portal_url = 'https://arcgis.shelbycounty911.org/portal'
 text_search_name = r"StreetAddressStandalone"  # Name of the geocode service in ArcGIS Server. Not case-sensitive
 # locator_folder = r"\\10.10.30.59\gis\Locators"
 # locator_name = "StreetAddressStandalone"
-default_agol_username = "Brunoblanco"
-default_portal_username = "sc911admin"
+default_agol_username = "Brunoblanco"   # Optional
+default_portal_username = "sc911admin"  # Optional
 local_gdb_dir = r"\\10.10.30.59\gis\Locators\Data"
 local_gdb_name = r"LocatorData.gdb"
 agol_profile_name = 'agol'
@@ -54,7 +54,8 @@ def check_profile(prof):
     try:
         # If found, return success message, and proceed
         if profile_exists(prof) is True:
-            print(f"The profile '{prof}' already exists \U0001F44D.")  # that's a thumbs up in unicode!
+            # print(f"The profile '{prof}' already exists \U0001F44D.")  # that's a thumbs up in unicode!
+            return True
 
         # If not found, create it using the create_profile function that was previously set
         else:
@@ -89,7 +90,7 @@ def check_profile(prof):
             # Catch scenarios where the profile name given did not match what the script was looking for
             else:
                 print(f"Failed to create profile named {prof}. This script specifically requires a profile named "
-                      f"'agol' for ArcGIS Online and one named 'portal' for Portal")
+                      f"{agol_profile_name} for ArcGIS Online and one named {portal_profile_name} for Portal")
 
     except Exception as e:
         print(f"Failed to create profile {prof}: ", e)
@@ -119,19 +120,6 @@ def validate_connection(prof):
     except Exception as e:
         print(f"An error occurred: {e}")
         return False
-
-
-# Step 1: Verify that both the ArcGIS Online and Portal profiles exist. If not, create them
-print("Step 1: Verify existence of ArcGIS Online and Portal credentials (arcgis profiles)...")
-check_profile("agol")
-check_profile("portal")
-print(" ")  # Printing space for legibility of returned text
-
-# Step 2: Verify that the connection to both profiles is valid. Return the connection if valid
-print("Step 2: Verify connectivity to ArcGIS Online and Portal...")
-validate_connection("agol")
-validate_connection("portal")
-print(" ")  # Printing space for legibility of returned text
 
 
 def check_hosted_locator(prof):
@@ -187,16 +175,6 @@ def check_local_locator(searchpath, searchname, filetype):
         print(f"Could not find {searchname} locator in {searchpath}.")
 
 
-# Step 3: Search for and find all relevant locators both in the local file system and the hosting server
-print("Step 3: Find locator(s) on hosting server...")
-hosted_locator = check_hosted_locator("portal")
-local_locator = check_local_locator(searchpath=r"\\10.10.30.59\gis\Locators", searchname="StreetAddressStandalone",
-                                    filetype=".loc")
-print(f"Hosted locator found: {hosted_locator}")
-print(f"Local locator found: {local_locator}")
-print(" ")  # Printing space for legibility of returned text
-
-
 def check_hosted_layer(prof, item_id):
     """Check for the hosted layers that are needed to build geocoders"""
     # Note: 'prof' is included here to allow the user to download any data that lives in portal too
@@ -223,41 +201,98 @@ def check_hosted_layer(prof, item_id):
 def download_files(path, gdb_name, layer_name, item_id):
     """Verify that the local gdb and layers exist. Create if not"""
 
-    # Load the saved profile
-    item = check_hosted_layer(prof=agol_profile_name, item_id=ssap_itemid)
+    # Get current user and set temp download location
+    # current_user = getpass.getuser()  # Getting the wrong user, using Default instead for now
+    downloads_dir = r"C:\Users\BrunoBlanco\AppData\Local\Temp"   # Temp location for downloads gdb
 
-    # Concatenate all path elements
-    gdb_path = os.path.join(path, gdb_name)
-    layer_path = f"{gdb_path}\\{layer_name}"
+    # Set the gdb locations and layer names
+    new_gdb_path = os.path.join(downloads_dir, gdb_name)    # Temp gdb for downloads. Deleted at the end
+    new_fc = f"{new_gdb_path}\\{layer_name}"
 
-    try:  # Note: DO NOT create an empty layer in this step if it does not already exist. That's handled elsewhere
+    existing_gdb_path = os.path.join(path, gdb_name)    # Existing gdb where final local copies of the data reside
+    existing_fc = f"{existing_gdb_path}\\{layer_name}"
 
-        # First make sure that the gdb exists. Create it if not
-        if not arcpy.Exists(gdb_path):
-            print(f"'{gdb_path}' does not exist. Creating it...")
+    # Get hosted layers from previous functions and save them in a temp downloads folder
+    try:
+        # Fetch layer
+        item = check_hosted_layer(agol_profile_name, item_id)
+        new_layer = item.layers[0]
+        feature_set = new_layer.query(where="1=1")  # Gets all features
+
+        # Create the file gdb if it does not exist
+        if not arcpy.Exists(new_gdb_path):
+            arcpy.CreateFileGDB_management(downloads_dir, gdb_name)
+
+            # Save feature set (layer) in the new empty gdb
+            feature_set.save(new_gdb_path, layer_name)
+
+        else:
+            # Save feature set (layer) in the existing gdb
+            feature_set.save(new_gdb_path, layer_name)
+
+    except Exception as e:
+        print(f"An error occurred: {e}")
+
+    # Then copy these layers to the existing permanent repository
+    try:
+        # Make sure that the gdb exists. Create it if not
+        if not arcpy.Exists(existing_gdb_path):
+            print(f"'{existing_gdb_path}' does not exist. Creating it...")
             arcpy.CreateFileGDB_management(path, gdb_name)
 
+            # Then copy the data we just downloaded from the temp location to the permanent location
+            arcpy.management.Copy(in_data=new_fc, out_data=existing_fc)
+            print(f"{layer_name} successfully saved to {existing_gdb_path}")
 
+        # If gdb already exists, skip its creation and copy data directly
+        else:
+            # First delete the existing feature class (override = delete + add)
+            arcpy.management.Delete(existing_fc)
 
-        # else:  # The gdb exists by definition in this step. No need to account for it
-        #     # Proceed to  check the layer name
-        #     if arcpy.Exists(layer_path):
-        #         print(f"'{layer_path}' already exists.")
-        #         return layer_path
-        #     else:
-        #         print(f"'{layer_path}' does not exist.")
+            # Then copy the new layer to the existing location
+            arcpy.management.Copy(in_data=new_fc, out_data=existing_fc)
+            print(f"{layer_name} successfully saved to {existing_gdb_path}")
 
     except Exception as e:
         print(f"An error occurred: {e}")
 
 
-# Step 5: Verify existence of local gdb and layers
-print("Step 5: Verify existence of local file gdb and layers...")
+# def delete_temp_data():
+
+
+# Step 1: Verify that both the ArcGIS Online and Portal profiles exist and can validate correctly
+print("Step 1: Verifying existence of arcgis profiles and validating connectivity...")
+check_profile(agol_profile_name)
+validate_connection(agol_profile_name)
+
+check_profile(portal_profile_name)
+validate_connection(portal_profile_name)
+print(" ")  # Printing space for legibility of returned text
+
+
+# Step 2: Download a copy of hosted layers that are needed for the locators
+print("Step 2: Downloading a copy of hosted layers that are needed for the locators...")
 download_files(path=local_gdb_dir, gdb_name=local_gdb_name, layer_name="AddressPoints",
                item_id='ab59956e886f403e8f427c2d675af4c3')
 download_files(path=local_gdb_dir, gdb_name=local_gdb_name, layer_name="RoadCenterlines",
                item_id='075860be1be94e8785afd6da1b75944e')
 print(" ")  # Printing space for legibility of returned text
+
+
+# # Step 3: Search for and find all relevant locators both in the local file system and the hosting server
+# print("Step 3: Find locator(s) on hosting server and local file system...")
+# hosted_locator = check_hosted_locator("portal")
+# local_locator = check_local_locator(searchpath=r"\\10.10.30.59\gis\Locators", searchname="StreetAddressStandalone",
+#                                     filetype=".loc")
+# print(f"Hosted locator found: {hosted_locator}")
+# print(f"Local locator found: {local_locator}")
+# print(" ")  # Printing space for legibility of returned text
+
+
+
+
+
+
 
 
 # locator_path = locator_folder + "\RadiusComposite.loc"
