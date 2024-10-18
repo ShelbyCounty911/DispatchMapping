@@ -3,11 +3,12 @@
 
 #####  THIS SCRIPT IS A WORK IN PROGRESS #####
 import re
-from arcgis.features import FeatureLayerCollection
+import win32api
 from arcgis.gis import GIS
 import os
 import arcpy
-import getpass
+import win32security
+
 
 # Set parameters that are needed throughout the script
 # locator_url = 'https://arcgis.shelbycounty911.org/server/rest/services/Radius_Locator/GeocodeServer'
@@ -198,17 +199,27 @@ def check_hosted_layer(prof, item_id):
         print(f"An error occurred: {e}")
 
 
+# def get_display_name():     # Credit to 'mhlester' in stackoverflow
+#     GetUserNameEx = ctypes.windll.secur32.GetUserNameExW
+#     NameDisplay = 3
+#
+#     size = ctypes.pointer(ctypes.c_ulong(0))
+#     GetUserNameEx(NameDisplay, None, size)
+#
+#     nameBuffer = ctypes.create_unicode_buffer(size.contents.value)
+#     GetUserNameEx(NameDisplay, nameBuffer, size)
+#     return nameBuffer.value
+
 def download_files(path, gdb_name, layer_name, item_id):
-    """Verify that the local gdb and layers exist. Create if not"""
+    """Verify that the local gdb and layers exist. Create if not. Then copy"""
 
     # Get current user and set temp download location
-    # current_user = getpass.getuser()  # Getting the wrong user, using Default instead for now
-    downloads_dir = r"C:\Users\BrunoBlanco\AppData\Local\Temp"   # Temp location for downloads gdb
+    home_dir = os.path.expanduser("~")
+    downloads_dir = f"{home_dir}\\AppData\\Local\\Temp"   # Temp downloads location
 
     # Set the gdb locations and layer names
     new_gdb_path = os.path.join(downloads_dir, gdb_name)    # Temp gdb for downloads. Deleted at the end
     new_fc = f"{new_gdb_path}\\{layer_name}"
-
     existing_gdb_path = os.path.join(path, gdb_name)    # Existing gdb where final local copies of the data reside
     existing_fc = f"{existing_gdb_path}\\{layer_name}"
 
@@ -226,9 +237,18 @@ def download_files(path, gdb_name, layer_name, item_id):
             # Save feature set (layer) in the new empty gdb
             feature_set.save(new_gdb_path, layer_name)
 
+        # Save feature set (layer) in the existing gdb
         else:
-            # Save feature set (layer) in the existing gdb
-            feature_set.save(new_gdb_path, layer_name)
+            # But first make sure to delete the existing fc if it already exists
+            if arcpy.Exists(new_fc):
+                arcpy.Delete_management(new_fc)
+
+                # Now write the new fc
+                feature_set.save(new_gdb_path, layer_name)
+
+            else:
+                # Now write the new fc
+                feature_set.save(new_gdb_path, layer_name)
 
     except Exception as e:
         print(f"An error occurred: {e}")
