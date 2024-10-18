@@ -1,28 +1,33 @@
 # Script that checks for the existence of locators and creates them if necessary. It rebuilds them as well.
 # By Bruno Blanco for Shelby County TN Emergency Communications District
 
-#####  THIS SCRIPT IS A WORK IN PROGRESS #####
+
 import re
-import win32api
 from arcgis.gis import GIS
 import os
 import arcpy
-import win32security
 
-
-# Set parameters that are needed throughout the script
-# locator_url = 'https://arcgis.shelbycounty911.org/server/rest/services/Radius_Locator/GeocodeServer'
+# ArcGIS Online parameters
 agol_url = 'https://scecd.maps.arcgis.com'
-portal_url = 'https://arcgis.shelbycounty911.org/portal'
-text_search_name = r"StreetAddressStandalone"  # Name of the geocode service in ArcGIS Server. Not case-sensitive
-# locator_folder = r"\\10.10.30.59\gis\Locators"
-# locator_name = "StreetAddressStandalone"
-default_agol_username = "Brunoblanco"   # Optional
-default_portal_username = "sc911admin"  # Optional
-local_gdb_dir = r"\\10.10.30.59\gis\Locators\Data"
-local_gdb_name = r"LocatorData.gdb"
 agol_profile_name = 'agol'
+default_agol_username = "Brunoblanco"
+ssap_itemid = 'ab59956e886f403e8f427c2d675af4c3'  # Item ID of address point layer
+rcl_itemid = '075860be1be94e8785afd6da1b75944e'  # Item ID of road centerlines layer
+
+# Portal parameters
+portal_url = 'https://arcgis.shelbycounty911.org/portal'
 portal_profile_name = 'portal'
+default_portal_username = "sc911admin"
+
+# Locator parameters
+locator_folder = r"\\10.10.30.59\gis\Locators"  # Local directory where locators are saved
+locator_name = "StreetAddressStandalone"  # Should be the same for both the local and hosted locator.
+
+# Local files parameters
+local_gdb_dir = r"\\10.10.30.59\gis\Locators\Data"
+local_gdb_name = "LocatorData.gdb"
+ssap_name = 'AddressPoints'  # Used when saving files in local GDBs
+rcl_name = 'RoadCenterlines'  # Used when saving files in local GDBs
 
 
 def profile_exists(prof_name):
@@ -123,7 +128,7 @@ def validate_connection(prof):
         return False
 
 
-def check_hosted_locator(prof):
+def check_hosted_locator(prof, loc):
     """Connect to the ArcGIS Portal using a saved profile and find geocoding services"""
     try:
         # Load the saved profile
@@ -134,7 +139,7 @@ def check_hosted_locator(prof):
 
         # Search list for a specified name
         list_search = [sv_name for sv_name in search_result if
-                       re.search(pattern=text_search_name, string=str(sv_name), flags=re.IGNORECASE)]
+                       re.search(pattern=loc, string=str(sv_name), flags=re.IGNORECASE)]
 
         # Catch the None scenario for results
         if len(list_search) == 0 or list_search is None:
@@ -144,7 +149,7 @@ def check_hosted_locator(prof):
 
         # Catch  the "too many" scenario for results
         elif len(list_search) > 1:
-            print(f"More than one geocode service with a name similar to {text_search_name} found. "
+            print(f"More than one geocode service with a name similar to {loc} found. "
                   f"Make the names of these services more unique or make the search code word more exclusive")
             print("Exiting tool...")
 
@@ -155,25 +160,33 @@ def check_hosted_locator(prof):
         print(f"An error occurred: {e}")
 
 
-def check_local_locator(searchpath, searchname, filetype):
-    """Find locator files locally. No need to load the files. We're only verifying their existence here"""
+def get_local_locator(path, locname):
+    """Find and fetch local locator"""
+    filetype = "loc"    # Static locator file type
 
-    # If the provided locator name has a file type, find a match and return it
-    if searchname.endswith(filetype):
-        for path, dirnames, filenames in os.walk(searchpath):
-            loc = os.path.join(path, searchname)
-            full_loc = loc
-            return full_loc  # Returned as a string
-
-    # If no file type is provided, do the same but append a file type
-    elif not searchname.endswith(filetype):
-        for path, dirnames, filenames in os.walk(searchpath):
-            loc = os.path.join(path, searchname)
-            full_loc = loc + filetype
-            return full_loc  # Returned as a string
-
+    # Make sure that the full locator path includes the file type
+    if not locator_name.endswith(".loc"):
+        loc = f"{path}\\{locname}.{filetype}"
+        print(f"Local locator: {loc}")
+        return loc
     else:
-        print(f"Could not find {searchname} locator in {searchpath}.")
+        loc = os.path.join(path, locator_name)
+        print(f"Local locator: {loc}")
+        return loc
+
+
+def create_local_locator(layer):
+    """Create or build a local locator"""
+
+    # Set locator location and data. Fetch from other functions as necessary
+    loc = get_local_locator(path=locator_folder, locname=locator_name)
+    loc_data = os.path.join(local_gdb_dir, local_gdb_name, layer)
+
+    print(f"Local locator: {loc}")
+    print(f"Locator data: {loc_data}")
+
+
+create_local_locator(rcl_name)
 
 
 def check_hosted_layer(prof, item_id):
@@ -199,28 +212,17 @@ def check_hosted_layer(prof, item_id):
         print(f"An error occurred: {e}")
 
 
-# def get_display_name():     # Credit to 'mhlester' in stackoverflow
-#     GetUserNameEx = ctypes.windll.secur32.GetUserNameExW
-#     NameDisplay = 3
-#
-#     size = ctypes.pointer(ctypes.c_ulong(0))
-#     GetUserNameEx(NameDisplay, None, size)
-#
-#     nameBuffer = ctypes.create_unicode_buffer(size.contents.value)
-#     GetUserNameEx(NameDisplay, nameBuffer, size)
-#     return nameBuffer.value
-
 def download_files(path, gdb_name, layer_name, item_id):
     """Verify that the local gdb and layers exist. Create if not. Then copy"""
 
     # Get current user and set temp download location
     home_dir = os.path.expanduser("~")
-    downloads_dir = f"{home_dir}\\AppData\\Local\\Temp"   # Temp downloads location
+    downloads_dir = f"{home_dir}\\AppData\\Local\\Temp"  # Temp downloads location
 
     # Set the gdb locations and layer names
-    new_gdb_path = os.path.join(downloads_dir, gdb_name)    # Temp gdb for downloads. Deleted at the end
+    new_gdb_path = os.path.join(downloads_dir, gdb_name)  # Temp gdb for downloads. Deleted at the end
     new_fc = f"{new_gdb_path}\\{layer_name}"
-    existing_gdb_path = os.path.join(path, gdb_name)    # Existing gdb where final local copies of the data reside
+    existing_gdb_path = os.path.join(path, gdb_name)  # Existing gdb where final local copies of the data reside
     existing_fc = f"{existing_gdb_path}\\{layer_name}"
 
     # Get hosted layers from previous functions and save them in a temp downloads folder
@@ -277,51 +279,48 @@ def download_files(path, gdb_name, layer_name, item_id):
         print(f"An error occurred: {e}")
 
 
+# def create_locator():
+#
+#     locator = check_local_locator(searchpath=locator_folder, searchname=locator_name)
+#
+#     if locator in os.walk(locator_folder):
+#         print(f"Local Locator is already present in {locator_folder}. Skipping...")
+#
+#     else:
+
+
 # def delete_temp_data():
 
 
-# Step 1: Verify that both the ArcGIS Online and Portal profiles exist and can validate correctly
-print("Step 1: Verifying existence of arcgis profiles and validating connectivity...")
-check_profile(agol_profile_name)
-validate_connection(agol_profile_name)
-
-check_profile(portal_profile_name)
-validate_connection(portal_profile_name)
-print(" ")  # Printing space for legibility of returned text
-
-
-# Step 2: Download a copy of hosted layers that are needed for the locators
-print("Step 2: Downloading a copy of hosted layers that are needed for the locators...")
-download_files(path=local_gdb_dir, gdb_name=local_gdb_name, layer_name="AddressPoints",
-               item_id='ab59956e886f403e8f427c2d675af4c3')
-download_files(path=local_gdb_dir, gdb_name=local_gdb_name, layer_name="RoadCenterlines",
-               item_id='075860be1be94e8785afd6da1b75944e')
-print(" ")  # Printing space for legibility of returned text
-
-
-# # Step 3: Search for and find all relevant locators both in the local file system and the hosting server
-# print("Step 3: Find locator(s) on hosting server and local file system...")
-# hosted_locator = check_hosted_locator("portal")
-# local_locator = check_local_locator(searchpath=r"\\10.10.30.59\gis\Locators", searchname="StreetAddressStandalone",
-#                                     filetype=".loc")
-# print(f"Hosted locator found: {hosted_locator}")
-# print(f"Local locator found: {local_locator}")
+# # Step 1: Verify that both the ArcGIS Online and Portal profiles exist and can validate correctly
+# print("Step 1: Verifying existence of arcgis profiles and validating connectivity...")
+# check_profile(agol_profile_name)
+# validate_connection(agol_profile_name)
+#
+# check_profile(portal_profile_name)
+# validate_connection(portal_profile_name)
 # print(" ")  # Printing space for legibility of returned text
 
 
+# # Step 2: Download a copy of hosted layers that are needed for the locators
+# print("Step 2: Downloading a copy of hosted layers that are needed for the locators...")
+#
+# download_files(path=local_gdb_dir, gdb_name=local_gdb_name, layer_name=ssap_name,
+#                item_id='ab59956e886f403e8f427c2d675af4c3')
+# download_files(path=local_gdb_dir, gdb_name=local_gdb_name, layer_name=rcl_name,
+#                item_id='075860be1be94e8785afd6da1b75944e')
+#
+# print(" ")  # Printing space for legibility of returned text
+
+# Step 3: Search for and find all relevant locators both in the local file system and the hosting server
+# print("Step 3: Find locator(s) on hosting server and local file system...")
+#
+# hosted_locator = check_hosted_locator(locator_name)
+# print(f"Hosted locator found: {hosted_locator}")
+# get_local_locator = local_locator(path=locator_folder, locname=locator_name)
+# print(f"Local locator found: {local_locator}")
+#
+# print(" ")  # Printing space for legibility of returned text
 
 
-
-
-
-
-# locator_path = locator_folder + "\RadiusComposite.loc"
-# sd_draft_path = locator_folder + "\RadiusComposite.sddraft"
-# sd_path = locator_folder + "\RadiusComposite.sd"
-# summary = 'Locator service to be used by Radius Plus'
-
-# arcpy.env.overwriteOutput = True
-# sd_draft = arcpy.CreateGPSDDraft(locator_path, out_sddraft=sd_draft_path, service_name="RadiusLocator",
-#                                  summary=summary, maxInstances=8)
-
-# arcpy.StageService_server(sd_draft_path, sd_draft)
+# Step 4
