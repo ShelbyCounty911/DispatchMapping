@@ -257,8 +257,6 @@ def create_local_locator(layer, locname):
 
         # Fetch field mapping and their respective roles, then set up the primary reference table according to the role
         field_mapping, field_mapping_role = get_locator_field_mapping(layer)
-        print(field_mapping)
-        print(field_mapping_role)
         primary_ref_data = loc_data + " " + field_mapping_role
 
         # And do a try/catch for critical None types
