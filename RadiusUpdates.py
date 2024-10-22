@@ -29,6 +29,49 @@ local_gdb_name = "LocatorData.gdb"
 ssap_name = 'AddressPoints'  # Used when saving files in local GDBs
 rcl_name = 'RoadCenterlines'  # Used when saving files in local GDBs
 
+# RegEx search parameters
+rcl_re_values = ['rcl', 'road', 'centerline']  # Add more as necessary. Used for re.search()
+ssap_re_values = ['ssap', 'address', 'structure']  # Add more as necessary. Used for re.search()
+
+# Field mapping. Edit as necessary
+ssap_field_mapping = ['PointAddress.FEATURE_ID AddressPoints.OIRID',
+                      'PointAddress.HOUSE_NUMBER AddressPoints.STNUM',
+                      'PointAddress.STREET_PREFIX_DIR AddressPoints.PREDIR',
+                      'PointAddress.STREET_PREFIX_TYPE AddressPoints.PRETYPE',
+                      'PointAddress.STREET_NAME AddressPoints.NAME',
+                      'PointAddress.STREET_SUFFIX_TYPE AddressPoints.TYPE',
+                      'PointAddress.STREET_SUFFIX_DIR AddressPoints.SUFDIR',
+                      'PointAddress.FULL_STREET_NAME AddressPoints.ADDRESS',
+                      'PointAddress.SUB_ADDRESS_UNIT AddressPoints.UNIT_NUM',
+                      'PointAddress.SUB_ADDRESS_UNIT_TYPE AddressPoints.UNIT_TYPE',
+                      'PointAddress.SUB_ADDRESS_LEVEL AddressPoints.FLOOR',
+                      'PointAddress.SUB_ADDRESS_BUILDING_UNIT AddressPoints.BUILDING',
+                      'PointAddress.CITY AddressPoints.CITY',
+                      'PointAddress.SUBREGION AddressPoints.COUNTY',
+                      'PointAddress.REGION_ABBR AddressPoints.STATE',
+                      'PointAddress.POSTAL AddressPoints.ZIP',
+                      'PointAddress.POSTAL_EXT AddressPoints.ZIP4',
+                      ]
+rcl_field_mapping = ['StreetAddress.FEATURE_ID RoadCenterlines.OIRID',
+                     'StreetAddress.HOUSE_NUMBER_FROM_LEFT RoadCenterlines.L_F_ADD',
+                     'StreetAddress.HOUSE_NUMBER_TO_LEFT RoadCenterlines.L_T_ADD',
+                     'StreetAddress.HOUSE_NUMBER_FROM_RIGHT RoadCenterlines.R_F_ADD',
+                     'StreetAddress.HOUSE_NUMBER_TO_RIGHT RoadCenterlines.R_T_ADD',
+                     'StreetAddress.STREET_PREFIX_DIR RoadCenterlines.PREDIR',
+                     'StreetAddress.STREET_PREFIX_TYPE RoadCenterlines.PRETYPE',
+                     'StreetAddress.STREET_NAME RoadCenterlines.NAME',
+                     'StreetAddress.STREET_SUFFIX_TYPE RoadCenterlines.TYPE',
+                     'StreetAddress.STREET_SUFFIX_DIR RoadCenterlines.SUFDIR',
+                     'StreetAddress.CITY_LEFT RoadCenterlines.CITY_L',
+                     'StreetAddress.CITY_RIGHT RoadCenterlines.CITY_R',
+                     'StreetAddress.SUBREGION_LEFT RoadCenterlines.COUNTY_L',
+                     'StreetAddress.SUBREGION_RIGHT RoadCenterlines.COUNTY_R',
+                     'StreetAddress.REGION_ABBR_LEFT RoadCenterlines.STATE_L',
+                     'StreetAddress.REGION_ABBR_RIGHT RoadCenterlines.STATE_R',
+                     'StreetAddress.POSTAL_LEFT RoadCenterlines.ZIP_L',
+                     'StreetAddress.POSTAL_RIGHT RoadCenterlines.ZIP_R'
+                     ]
+
 
 def profile_exists(prof_name):
     """Check if a profile exists"""
@@ -143,7 +186,6 @@ def check_hosted_locator(prof, loc):
 
         # Catch the None scenario for results
         if len(list_search) == 0 or list_search is None:
-            # Then see if a geocode service with that name exists
             print(f"No geocode services found in {portal_url}")
             print("Exiting tool...")
 
@@ -160,33 +202,109 @@ def check_hosted_locator(prof, loc):
         print(f"An error occurred: {e}")
 
 
+def get_locator_field_mapping(layer):
+    """Fetch field mapping and roles for locator creation"""
+
+    # Take incoming lists and convert them to a RegEx "or" pattern
+    ssap_re_pattern = r'(' + '|'.join(ssap_re_values) + r')'
+    rcl_re_pattern = r'(' + '|'.join(rcl_re_values) + r')'
+
+    # Use RegEx to automatically match the incoming layer name
+    if re.search(pattern=ssap_re_pattern, string=layer, flags=re.IGNORECASE):
+        field_mapping = ssap_field_mapping
+        field_mapping_role = 'PointAddress'
+    elif re.search(pattern=rcl_re_pattern, string=layer, flags=re.IGNORECASE):
+        field_mapping = rcl_field_mapping
+        field_mapping_role = 'StreetAddress'
+
+    else:
+        print(f"Could not match {layer} to any of the recognized regex keywords in: "
+              f"{ssap_re_pattern}, {rcl_re_pattern}. "
+              f"Add appropriate values to the '<layer name>_field_mapping' dict set at the beginning of the script")
+        return None, None
+
+    return field_mapping, field_mapping_role
+
+
 def get_local_locator(path, locname):
     """Find and fetch local locator"""
-    filetype = "loc"    # Static locator file type
 
     # Make sure that the full locator path includes the file type
-    if not locator_name.endswith(".loc"):
-        loc = f"{path}\\{locname}.{filetype}"
-        print(f"Local locator: {loc}")
-        return loc
+    if not locname.endswith('.loc'):
+        name = locname + '.loc'
     else:
-        loc = os.path.join(path, locator_name)
-        print(f"Local locator: {loc}")
-        return loc
+        name = locname
+
+    # Then search the directory for a matching locator
+    for root, dirs, files in os.walk(path):
+        if name in files:
+            loc = os.path.join(root, name)
+            return loc  # Return the first match and exit the loop
+
+    else:
+        print(f"Could not find {name} in: {path}. A new locator will be created")
 
 
-def create_local_locator(layer):
-    """Create or build a local locator"""
+def create_local_locator(layer, locname):
+    """Create or rebuild a local locator"""
 
-    # Set locator location and data. Fetch from other functions as necessary
-    loc = get_local_locator(path=locator_folder, locname=locator_name)
+    # Set local locator location and data. Fetch from other functions as necessary
+    loc = get_local_locator(path=locator_folder, locname=locname)
     loc_data = os.path.join(local_gdb_dir, local_gdb_name, layer)
 
-    print(f"Local locator: {loc}")
-    print(f"Locator data: {loc_data}")
+    # Assuming the source data exists...
+    if loc_data is not None:
+
+        # Fetch field mapping and their respective roles, then set up the primary reference table according to the role
+        field_mapping, field_mapping_role = get_locator_field_mapping(layer)
+        print(field_mapping)
+        print(field_mapping_role)
+        primary_ref_data = loc_data + " " + field_mapping_role
+
+        # And do a try/catch for critical None types
+        if field_mapping is None or primary_ref_data is None:
+            print(f"Problem fetching parameters for {layer}. Returned values are:"
+                  f"Locator source data - {loc_data}. "
+                  f"Field mapping - {field_mapping}")
+            print("exiting tool...")
+            exit()
+
+        else:   # The only None that could be expected now is for loc. Add logic below to account for it
+            # Assuming the locator doesn't already exist, create a brand-new one
+            try:
+                if loc is None:
+                    # Setting default location for 'loc'
+                    print(f"Using default location of '{locator_folder}' for new '{locname}' locator")
+                    loc = os.path.join(locator_folder, locname + '.loc')
+
+                    # # Debugging prints to verify inputs
+                    # print(f"Locator data path: {loc_data}")
+                    # print(f"Field mapping: {field_mapping}")
+                    # print(f"Locator output path: {loc}")
+
+                    arcpy.geocoding.CreateLocator(country_code="USA", primary_reference_data=primary_ref_data,
+                                                  field_mapping=field_mapping, out_locator=loc, language_code="ENG",
+                                                  precision_type="GLOBAL_HIGH")
+                    print(f"{loc} created successfully.")
+
+                # Assume that the locator already exists
+                else:
+                    os.path.exists(loc)  # Check to see if locator exists already
+                    os.remove(loc)  # If so, remove the existing loc
+
+                    # And create it again
+                    arcpy.geocoding.CreateLocator(country_code="USA", primary_reference_data=primary_ref_data,
+                                                  field_mapping=field_mapping, out_locator=loc, language_code="ENG",
+                                                  precision_type="GLOBAL_HIGH")
+                    print(f"{loc} rebuilt successfully.")
+
+            except arcpy.ExecuteError:
+                print(f"ArcPy error: {arcpy.GetMessages(2)}")
+    else:
+        print(f"Expecting source data with a layer name of {layer}. Yet, a NoneType was returned")
 
 
-create_local_locator(rcl_name)
+create_local_locator(layer=rcl_name, locname=locator_name)
 
 
 def check_hosted_layer(prof, item_id):
@@ -277,7 +395,6 @@ def download_files(path, gdb_name, layer_name, item_id):
 
     except Exception as e:
         print(f"An error occurred: {e}")
-
 
 # def create_locator():
 #
