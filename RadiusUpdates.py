@@ -73,6 +73,18 @@ rcl_field_mapping = ['StreetAddress.FEATURE_ID RoadCenterlines.OIRID',
                      ]
 
 
+def ask_yes_no(question):
+    """Generic yes or no input function"""
+    while True:
+        response = input(question + " (yes/no): ").strip().lower()  # Get input and normalize it
+        if response in ['yes', 'y']:
+            return True
+        elif response in ['no', 'n']:
+            return False
+        else:
+            print("Invalid response. Please answer 'yes' or 'no'.")
+
+
 def profile_exists(prof_name):
     """Check if a profile exists"""
     try:
@@ -229,77 +241,90 @@ def get_locator_field_mapping(layer):
 def get_local_locator(path, locname):
     """Find and fetch local locator"""
 
-    # Make sure that the full locator path includes the file type
+    # Ensure the locator names include the correct file extensions
     if not locname.endswith('.loc'):
-        name = locname + '.loc'
+        loc = locname + '.loc'
+        loz = locname + '.loz'
     else:
-        name = locname
+        loc = locname
+        loz = locname + '.loz'
 
-    # Then search the directory for a matching locator
+    # Search the directory for matching locators
     for root, dirs, files in os.walk(path):
-        if name in files:
-            loc = os.path.join(root, name)
-            return loc  # Return the first match and exit the loop
+        if loc in files and loz in files:
+            loc_full_path = os.path.join(root, loc)
+            loz_full_path = os.path.join(root, loz)
+            return loc_full_path, loz_full_path
 
-    else:
-        print(f"Could not find {name} in: {path}. A new locator will be created")
+    print(f"Could not find {loc} or {loz} in: {path}. A new locator will be created")
+    return None  # Return None if no locator found
 
 
 def create_local_locator(layer, locname):
     """Create or rebuild a local locator"""
 
     # Set local locator location and data. Fetch from other functions as necessary
-    loc = get_local_locator(path=locator_folder, locname=locname)
     loc_data = os.path.join(local_gdb_dir, local_gdb_name, layer)
+    loc, loz = get_local_locator(path=locator_folder, locname=locname)
 
-    # Assuming the source data exists...
-    if loc_data is not None:
+    # Check if source data exists
+    if loc_data is None:
+        print(f"Expecting source data with a layer name of {layer}. Yet, a NoneType was returned")
+        return
 
-        # Fetch field mapping and their respective roles, then set up the primary reference table according to the role
-        field_mapping, field_mapping_role = get_locator_field_mapping(layer)
-        primary_ref_data = loc_data + " " + field_mapping_role
+    # Fetch field mapping and their respective roles, then set up the primary reference table according to the role
+    field_mapping, field_mapping_role = get_locator_field_mapping(layer)
+    primary_ref_data = f"{loc_data} {field_mapping_role}"   # Needs to be in this specific format for the locator
 
-        # And do a try/catch for critical None types
-        if field_mapping is None or primary_ref_data is None:
-            print(f"Problem fetching parameters for {layer}. Returned values are:"
-                  f"Locator source data - {loc_data}. "
-                  f"Field mapping - {field_mapping}")
-            print("exiting tool...")
-            exit()
+    # Check for None types
+    if field_mapping is None or primary_ref_data is None:
+        print(f"Problem fetching parameters for {layer}. Returned values are: "
+              f"Locator source data - {field_mapping}. Field mapping - {primary_ref_data}")
+        print("Exiting tool...")
+        return
 
-        else:   # The only None that could be expected now is for loc. Add logic below to account for it
-            # Assuming the locator doesn't already exist, create a brand-new one
+    try:
+        # Create a new locator if it doesn't already exist
+        if loc is None:
+            loc = os.path.join(locator_folder, f"{locname}.loc")
+            print(f"Using default location of '{locator_folder}' for new '{locname}' locator")
+            arcpy.geocoding.CreateLocator(
+                country_code="USA",
+                primary_reference_data=primary_ref_data,
+                field_mapping=field_mapping,
+                out_locator=loc,
+                language_code="ENG",
+                precision_type="GLOBAL_HIGH"
+            )
+            print(f"{loc} created successfully.")
+
+        # Assume that the locator already exists
+        else:
+            # Attempt to rebuild existing locator
             try:
-                if loc is None:
-                    # Setting default location for 'loc'
-                    print(f"Using default location of '{locator_folder}' for new '{locname}' locator")
-                    loc = os.path.join(locator_folder, locname + '.loc')
+                arcpy.geocoding.RebuildAddressLocator(loc)
+                print(f"{loc} rebuilt successfully.")
 
-                    # # Debugging prints to verify inputs
-                    # print(f"Locator data path: {loc_data}")
-                    # print(f"Field mapping: {field_mapping}")
-                    # print(f"Locator output path: {loc}")
-
-                    arcpy.geocoding.CreateLocator(country_code="USA", primary_reference_data=primary_ref_data,
-                                                  field_mapping=field_mapping, out_locator=loc, language_code="ENG",
-                                                  precision_type="GLOBAL_HIGH")
-                    print(f"{loc} created successfully.")
-
-                # Assume that the locator already exists
-                else:
-                    os.path.exists(loc)  # Check to see if locator exists already
-                    os.remove(loc)  # If so, remove the existing loc
+            except Exception:
+                if ask_yes_no("Could not rebuild {loc}. Delete it and create a new one now?") is True:
+                    os.remove(loc)  # If yes, remove the existing .loc
+                    os.remove(loz)  # ...and the .loz
 
                     # And create it again
-                    arcpy.geocoding.CreateLocator(country_code="USA", primary_reference_data=primary_ref_data,
-                                                  field_mapping=field_mapping, out_locator=loc, language_code="ENG",
-                                                  precision_type="GLOBAL_HIGH")
+                    arcpy.geocoding.CreateLocator(
+                        country_code="USA",
+                        primary_reference_data=primary_ref_data,
+                        field_mapping=field_mapping,
+                        out_locator=loc,
+                        language_code="ENG",
+                        precision_type="GLOBAL_HIGH"
+                    )
                     print(f"{loc} rebuilt successfully.")
+                else:
+                    print(f"Could not rebuild {loc}.")
 
-            except arcpy.ExecuteError:
-                print(f"ArcPy error: {arcpy.GetMessages(2)}")
-    else:
-        print(f"Expecting source data with a layer name of {layer}. Yet, a NoneType was returned")
+    except arcpy.ExecuteError:
+        print(f"ArcPy error: {arcpy.GetMessages(2)}")
 
 
 create_local_locator(layer=rcl_name, locname=locator_name)
@@ -393,19 +418,6 @@ def download_files(path, gdb_name, layer_name, item_id):
 
     except Exception as e:
         print(f"An error occurred: {e}")
-
-# def create_locator():
-#
-#     locator = check_local_locator(searchpath=locator_folder, searchname=locator_name)
-#
-#     if locator in os.walk(locator_folder):
-#         print(f"Local Locator is already present in {locator_folder}. Skipping...")
-#
-#     else:
-
-
-# def delete_temp_data():
-
 
 # # Step 1: Verify that both the ArcGIS Online and Portal profiles exist and can validate correctly
 # print("Step 1: Verifying existence of arcgis profiles and validating connectivity...")
