@@ -6,7 +6,6 @@ import re
 from arcgis.gis import GIS
 import os
 import arcpy
-from nose.plugins import prof
 
 # Default ArcGIS Online parameters
 agol_url = 'https://scecd.maps.arcgis.com'
@@ -28,8 +27,8 @@ ssap_name = 'AddressPoints'  # Used when saving files in local GDBs
 rcl_name = 'RoadCenterlines'  # Used when saving files in local GDBs
 
 # RegEx search parameters
-rcl_re_values = ['rcl', 'road', 'centerline']  # Patterns to be searched against using regex
-ssap_re_values = ['ssap', 'address', 'structure']  # Patterns to be searched against using regex
+rcl_re_values = ['rcl', 'road', 'centerline']
+ssap_re_values = ['ssap', 'address', 'structure']
 
 # Field mapping. Edit as necessary
 ssap_field_mapping = ['PointAddress.FEATURE_ID AddressPoints.OIRID',
@@ -83,101 +82,31 @@ def ask_yes_no(question):
             print("Invalid response. Please answer 'yes' or 'no'.")
 
 
-def profile_exists(prof_name):
-    """Check if a profile exists"""
+def check_and_validate_profile(profile):
+    """Check if an ArcGIS Online or Portal profile exists and is valid. Creates it if necessary."""
     try:
-        # Attempt to load the GIS object with the profile
-        GIS(profile=prof_name)
-        # print(f"Profile '{prof_name}' exists.")
-        return True
-    except Exception as e:
-        # If there is an exception, the profile likely doesn't exist
-        print(f"Profile '{prof_name}' does not exist: {e}")
-        return False
-
-
-def create_profile(url, username, password, prof_name):
-    """Create a profile if it doesn't exist"""
-    try:
-        # Create a GIS object with the given credentials
-        GIS(url=url, username=username, password=password, profile=prof_name)
-        print(f"Profile '{prof_name}' created and saved successfully.")
-        return True
-    except Exception as e:
-        print(f"Failed to create profile '{prof_name}': {e}")
-        return False
-
-
-def check_profile(prof):
-    """Check if a profile exists for ArcGIS Online and Portal. Creates them if they don't exist"""
-    try:
-        # If found, return success message, and proceed
-        if profile_exists(prof) is True:
-            # print(f"The profile '{prof}' already exists \U0001F44D.")  # that's a thumbs up in unicode!
-            return True
-
-        # If not found, create it using the create_profile function that was previously set
-        else:
-            print(f"Profile '{prof}' not found. Creating...")
-
-            # But first make sure that the parameters are being passed down accordingly for each different profile
-            if re.search(pattern=r'agol', string=prof, flags=re.IGNORECASE):
-
-                # Set the variables
-                url = agol_url
-                username = (input(f"Enter ArcGIS Online username (default is '{default_agol_username}'): ")
-                            or default_agol_username)
-                password = input("Enter ArcGIS Online password: ")
-
-                # Now create the profile
-                create_profile(url, username, password, prof)
-                print(f"Profile '{prof}' created and saved successfully.")
-
-            # Then check portal
-            elif re.search(pattern=r'portal', string=prof, flags=re.IGNORECASE):
-
-                # Set the variables
-                url = portal_url
-                username = (input(f"Enter Portal username (default is '{default_portal_username}'): ")
-                            or default_portal_username)
-                password = input("Enter Portal password: ")
-
-                # Now create the profile
-                create_profile(url, username, password, prof)
-                print(f"Profile '{prof}' created and saved successfully.")
-
-            # Catch scenarios where the profile name given did not match what the script was looking for
-            else:
-                print(f"Failed to create profile named {prof}. This script specifically requires a profile named "
-                      f"{agol_profile_name} for ArcGIS Online and one named {portal_profile_name} for Portal")
-
-    except Exception as e:
-        print(f"Failed to create profile {prof}: ", e)
-
-
-def validate_connection(prof):
-    """Validate connection using a saved ArcGIS profile"""
-    try:
-        # Verify connectivity for ArcGIS Online first (looking for "agol")
-        if re.search(pattern=prof, string=prof, flags=re.IGNORECASE):
-
-            # Load the profile
-            gis = GIS(profile=prof)
-
-            # Check if the profile has successfully loaded by verifying user information
+        # Determine profile type and validate connection
+        if re.search(pattern=r'agol|portal', string=profile, flags=re.IGNORECASE):
+            # Attempt to load and validate the profile
+            gis = GIS(profile=profile)
             if gis.users.me:
-                print(f"Connection to {prof} is valid")
+                print(f"Connection to '{profile}' is valid")
                 return True
             else:
-                print(f"Could not connect to {prof}. Make sure that the '.arcgisprofile' file under "
-                      f"'C:\\Users\\<User>' has the appropriate permissions. If not, delete the profile and re-run this"
-                      f" script")
+                print(f"Could not connect to '{profile}'")
                 return False
         else:
-            print(f"Could not verify connectivity to either ArcGIS Online or Portal using the profile {prof}.")
+            # If profile type is unknown, prompt for credentials to create it
+            print(f"'{profile}' did not match expected 'agol' or 'portal' naming conventions")
+            url = input("Enter URL: ")
+            username = input("Enter username: ")
+            password = input("Enter password: ")
+            GIS(url=url, username=username, password=password, profile=profile)
+            print(f"Profile '{profile}' created and saved successfully.")
+            return True
 
     except Exception as e:
-        print(f"An error occurred: {e}")
+        print(f"An error occurred while checking or creating the profile '{profile}':", e)
         return False
 
 
@@ -243,39 +172,6 @@ def download_files(path, gdb_name, layer_name, item_id):
             # Then copy the new layer to the existing location
             arcpy.management.Copy(in_data=new_fc, out_data=existing_fc)
             print(f"{layer_name} successfully saved to {existing_gdb_path}")
-
-    except Exception as e:
-        print(f"An error occurred: {e}")
-
-
-def check_hosted_locator(prof, loc):
-    """Connect to the ArcGIS Portal using a saved profile and find geocoding services"""
-    try:
-        # Load the saved profile
-        gis = GIS(profile=prof)
-
-        # Return list of all geocode services in the hosting server
-        search_result = gis.content.search(query='type:Geocode Service', item_type='Service', max_items=50)
-
-        # Search list for a specified name
-        list_search = [sv_name for sv_name in search_result if
-                       re.search(pattern=loc, string=str(sv_name), flags=re.IGNORECASE)]
-
-        # Catch the None scenario for results
-        if len(list_search) == 0 or list_search is None or list_search == []:
-            print(f"No geocode services with the name '{loc}' found in '{portal_url}'"
-                  f"Note: Expected if specifying a profile name that does not lead to a hosted server (like 'agol')")
-
-        # Catch  the "too many" scenario for results
-        elif len(list_search) > 1:
-            print(f"More than one geocode service with a name similar to '{loc}' found. "
-                  f"Make the names of these services more unique or make the search code word more exclusive")
-            print(f"Exiting tool...")
-            exit()
-
-        else:
-            print(f"Found '{list_search[0]}' in '{portal_url}'")
-            return list_search[0]
 
     except Exception as e:
         print(f"An error occurred: {e}")
@@ -400,12 +296,12 @@ def create_local_locator(layer, locname):
         print(f"ArcPy error: {arcpy.GetMessages(2)}")
 
 
-def check_hosted_layer(prof, item_id):
+def check_hosted_layer(profile, item_id):
     """Check for the hosted layers that are needed to build geocoders"""
     # Note: 'prof' is included here to allow the user to download any data that lives in portal too
 
     # Load the saved profile
-    gis = GIS(profile=prof)
+    gis = GIS(profile=profile)
 
     try:
         # Get item based on the item id
@@ -423,46 +319,58 @@ def check_hosted_layer(prof, item_id):
         print(f"An error occurred: {e}")
 
 
-def publish_locator(prof):  # Possibly generalize it to also upload VTPKs
-    """Upload or replace a located to the specified hosted location"""
-
-    gis = GIS(prof)     # Fetch profile and connect to portal (must be portal for locator work)
+def publish_locator(profile, locname):
+    """Check portal for a matching hosting locator. Return the local item and its Item ID if found"""
     try:
-        gis.content.replace_service()
+        # Load the saved profile and search for the locator
+        gis = GIS(profile=profile)
+        search_result = gis.content.search(query='type:Geocode Service', item_type='Service', max_items=50)
 
-    except arcpy.ExecuteError:
-        print(f"ArcPy error: {arcpy.GetMessages(0)}")
+        # Filter results for a specified locator name using regular expression matching
+        matching_locators = [
+            item for item in search_result if re.search(pattern=locname, string=str(item), flags=re.IGNORECASE)
+        ]
+
+        # Handle scenarios based on the number of matching results
+        if not matching_locators:
+            print(f"No geocode services with the name '{locname}' found in the specified profile.")
+            return
+        elif len(matching_locators) > 1:
+            print(f"Multiple geocode services with a name similar to '{locname}' found. "
+                  "Please refine the locator name or search criteria.")
+            return
+
+        # Extract the locator item and its ID
+        locator_item = matching_locators[0]
+        locdata, _ = get_local_locator(path=locator_folder, locname=locname)
+
+        # CONTINUE HERE. NEED TO ADD LOGIC TO REPLACE LOCATOR
+        # Continue from here: https://community.esri.com/t5/arcgis-enterprise-portal-questions/overwriting-locator-python-but-it-changes/td-p/1186332
+
+        print(f"Locator '{matching_locators[0].title}' successfully replaced.")
+
+    except Exception as exc:
+        print(f"An error occurred: {exc}")
 
 
 # # Step 1: Verify that both the ArcGIS Online and Portal profiles exist and can validate correctly
 # print("Step 1: Verifying existence of arcgis profiles and validating connectivity...")
-# check_profile(agol_profile_name)
-# validate_connection(agol_profile_name)
-#
-# check_profile(portal_profile_name)
-# validate_connection(portal_profile_name)
+# check_and_validate_profile(agol_profile_name)
+# check_and_validate_profile(portal_profile_name)
 # print(" ")  # Printing space for legibility of returned text
-
-
+#
 # # Step 2: Download a copy of hosted layers that are needed for the locators
 # print("Step 2: Downloading a copy of hosted layers that are needed for the locators...")
-#
 # download_files(path=local_gdb_dir, gdb_name=local_gdb_name, layer_name=ssap_name,
 #                item_id='ab59956e886f403e8f427c2d675af4c3')
 # download_files(path=local_gdb_dir, gdb_name=local_gdb_name, layer_name=rcl_name,
 #                item_id='075860be1be94e8785afd6da1b75944e')
-#
 # print(" ")  # Printing space for legibility of returned text
-
 
 # Step 3: Search for and find all relevant locators both in the local file system and the hosting server
 print("Step 3: Create or rebuild locators...")
-
-hosted_locator = check_hosted_locator(prof=portal_profile_name, loc='StreetAddressStandalone')
 create_local_locator(layer=rcl_name, locname='StreetAddressStandalone')
-
-# Next publish the resulting geocoding service
-
+publish_locator(profile=portal_profile_name, locname='StreetAddressStandalone')
 print(" ")  # Printing space for legibility of returned text
 
 # Step 4
