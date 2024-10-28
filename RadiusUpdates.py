@@ -7,30 +7,19 @@ from arcgis.gis import GIS
 import os
 import arcpy
 
-# Default ArcGIS Online parameters
+# Critical parameters. Always make sure that they are correct
 agol_url = 'https://scecd.maps.arcgis.com'
+portal_url = 'https://arcgis.shelbycounty911.org/portal'
 agol_profile_name = 'agol'
-default_agol_username = "Brunoblanco"
+portal_profile_name = 'portal'
 ssap_itemid = 'ab59956e886f403e8f427c2d675af4c3'  # Item ID of address point layer
 rcl_itemid = '075860be1be94e8785afd6da1b75944e'  # Item ID of road centerlines layer
-
-# Default Portal parameters
-portal_url = 'https://arcgis.shelbycounty911.org/portal'
-portal_profile_name = 'portal'
-default_portal_username = "sc911admin"
-
-# Local files parameters
 locator_folder = r"\\10.10.30.59\gis\Locators"  # Local directory where locators are saved
-local_gdb_dir = r"\\10.10.30.59\gis\Locators\Data"
-local_gdb_name = "LocatorData.gdb"
-ssap_name = 'AddressPoints'  # Used when saving files in local GDBs
-rcl_name = 'RoadCenterlines'  # Used when saving files in local GDBs
+local_gdb_dir = r"\\10.10.30.59\gis\Locators\Data"  # Local directory where data for locators is saved
 
-# RegEx search parameters
+# Critical default parameters. Should always work, but can be changed as needed
 rcl_re_values = ['rcl', 'road', 'centerline']
 ssap_re_values = ['ssap', 'address', 'structure']
-
-# Field mapping. Edit as necessary
 ssap_field_mapping = ['PointAddress.FEATURE_ID AddressPoints.OIRID',
                       'PointAddress.HOUSE_NUMBER AddressPoints.STNUM',
                       'PointAddress.STREET_PREFIX_DIR AddressPoints.PREDIR',
@@ -68,6 +57,15 @@ rcl_field_mapping = ['StreetAddress.FEATURE_ID RoadCenterlines.OIRID',
                      'StreetAddress.POSTAL_LEFT RoadCenterlines.ZIP_L',
                      'StreetAddress.POSTAL_RIGHT RoadCenterlines.ZIP_R'
                      ]
+
+# Optional default parameters. Edit as needed
+default_portal_username = "sc911admin"
+default_agol_username = "Brunoblanco"
+local_gdb_name = "LocatorData.gdb"
+ssap_name = 'AddressPoints'  # Used when saving files in local GDBs
+rcl_name = 'RoadCenterlines'  # Used when saving files in local GDBs
+home_dir = os.path.expanduser("~")
+downloads_dir = f"{home_dir}\\AppData\\Local\\Temp"  # Temp downloads location
 
 
 def ask_yes_no(question):
@@ -112,10 +110,6 @@ def check_and_validate_profile(profile):
 
 def download_files(path, gdb_name, layer_name, item_id):
     """Verify that the local gdb and layers exist. Create if not. Then copy"""
-
-    # Get current user and set temp download location
-    home_dir = os.path.expanduser("~")
-    downloads_dir = f"{home_dir}\\AppData\\Local\\Temp"  # Temp downloads location
 
     # Set the gdb locations and layer names
     new_gdb_path = os.path.join(downloads_dir, gdb_name)  # Temp gdb for downloads. Deleted at the end
@@ -215,8 +209,10 @@ def get_local_locator(path, locname):
     for root, dirs, files in os.walk(path):
         if loc in files:
             loc_full_path = os.path.join(root, loc)
+            # loc_full_path = '\\\\' + root + '\\' + loc   # Need a string literal later one, hence this
         if loz in files:
             loz_full_path = os.path.join(root, loz)
+            # loz_full_path = '\\\\' + root + '\\' + loz   # Need a string literal later on, hence this
 
         # If both files are found, return immediately
         if loc_full_path and loz_full_path:
@@ -324,30 +320,52 @@ def publish_locator(profile, locname):
     try:
         # Load the saved profile and search for the locator
         gis = GIS(profile=profile)
-        search_result = gis.content.search(query='type:Geocode Service', item_type='Service', max_items=50)
+        # search_result = gis.content.search(query='type:Geocode Service', item_type='Service', max_items=50)
+        #
+        # # Filter results for a specified locator name using regular expression matching
+        # matching_locators = [
+        #     item for item in search_result if re.search(pattern=locname, string=str(item), flags=re.IGNORECASE)
+        # ]
+        #
+        # # Handle scenarios based on the number of matching results
+        # if not matching_locators:
+        #     print(f"No geocode services with the name '{locname}' found in the specified profile.")
+        #     return
+        # elif len(matching_locators) > 1:
+        #     print(f"Multiple geocode services with a name similar to '{locname}' found. "
+        #           "Please refine the locator name or search criteria.")
+        #     return
 
-        # Filter results for a specified locator name using regular expression matching
-        matching_locators = [
-            item for item in search_result if re.search(pattern=locname, string=str(item), flags=re.IGNORECASE)
-        ]
-
-        # Handle scenarios based on the number of matching results
-        if not matching_locators:
-            print(f"No geocode services with the name '{locname}' found in the specified profile.")
-            return
-        elif len(matching_locators) > 1:
-            print(f"Multiple geocode services with a name similar to '{locname}' found. "
-                  "Please refine the locator name or search criteria.")
-            return
-
-        # Extract the locator item and its ID
-        locator_item = matching_locators[0]
+        # Extract locator properties to be used for publishing logic
         locdata, _ = get_local_locator(path=locator_folder, locname=locname)
+        sddraft_path = f"{downloads_dir}\\{locname}.sddraft"  # Folder name + locator name
 
-        # CONTINUE HERE. NEED TO ADD LOGIC TO REPLACE LOCATOR
-        # Continue from here: https://community.esri.com/t5/arcgis-enterprise-portal-questions/overwriting-locator-python-but-it-changes/td-p/1186332
+        # Create the locator draft and rename the .sddraft file to a .sd file
+        arcpy.CreateGeocodeSDDraft(loc_path=locdata,
+                                   out_sddraft=sddraft_path,    # Creates {locname}.sddraft file
+                                   service_name=locname,
+                                   server_type='ARCGIS_SERVER',
+                                   folder_name='Locators',
+                                   summary='This is a test',
+                                   max_result_size=500,
+                                   max_batch_size=1000,
+                                   suggested_batch_size=1000,
+                                   # supported_operations=["GEOCODE", "REVERSE_GEOCODE", "SUGGEST"],
+                                   overwrite_existing_service=True
+                                   )
 
-        print(f"Locator '{matching_locators[0].title}' successfully replaced.")
+        # Stage and upload the service definition file to publish
+        sd_path = os.path.join(downloads_dir, locname + ".sd")
+        arcpy.server.StageService(in_service_definition_draft=sddraft_path,
+                                  out_service_definition=sd_path,
+                                  staging_version=330)
+        print(f"Staging successful")
+
+        arcpy.UploadServiceDefinition_server(in_sd_file=sddraft_path,
+                                             in_server='https://arcgis.shelbycounty911.org/server',
+                                             in_organization='SHARE_ORGANIZATION',
+                                             )
+        print("Service definition uploaded successfully.")
 
     except Exception as exc:
         print(f"An error occurred: {exc}")
@@ -369,7 +387,7 @@ def publish_locator(profile, locname):
 
 # Step 3: Search for and find all relevant locators both in the local file system and the hosting server
 print("Step 3: Create or rebuild locators...")
-create_local_locator(layer=rcl_name, locname='StreetAddressStandalone')
+# create_local_locator(layer=rcl_name, locname='StreetAddressStandalone')
 publish_locator(profile=portal_profile_name, locname='StreetAddressStandalone')
 print(" ")  # Printing space for legibility of returned text
 
