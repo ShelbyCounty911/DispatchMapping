@@ -209,10 +209,8 @@ def get_local_locator(path, locname):
     for root, dirs, files in os.walk(path):
         if loc in files:
             loc_full_path = os.path.join(root, loc)
-            # loc_full_path = '\\\\' + root + '\\' + loc   # Need a string literal later one, hence this
         if loz in files:
             loz_full_path = os.path.join(root, loz)
-            # loz_full_path = '\\\\' + root + '\\' + loz   # Need a string literal later on, hence this
 
         # If both files are found, return immediately
         if loc_full_path and loz_full_path:
