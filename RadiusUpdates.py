@@ -286,6 +286,7 @@ def create_local_locator(layer, locname):
                     print(f"{loc} rebuilt successfully.")
                 else:
                     print(f"Could not rebuild {loc}. {exc}")
+                    exit()
 
     except arcpy.ExecuteError:
         print(f"ArcPy error: {arcpy.GetMessages(2)}")
