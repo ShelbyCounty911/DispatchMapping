@@ -3,6 +3,8 @@
 
 
 import re
+
+import arcgis.gis
 from arcgis.gis import GIS
 import os
 import arcpy
@@ -16,6 +18,7 @@ ssap_itemid = 'ab59956e886f403e8f427c2d675af4c3'  # Item ID of address point lay
 rcl_itemid = '075860be1be94e8785afd6da1b75944e'  # Item ID of road centerlines layer
 locator_folder = r"\\10.10.30.59\gis\Locators"  # Local directory where locators are saved
 local_gdb_dir = r"\\10.10.30.59\gis\Locators\Data"  # Local directory where data for locators is saved
+ags_conn = f"C:\\GIS\\Automation\\Radius\\Radius Updates\\arcgis_server_connection.ags"
 
 # Critical default parameters. Should always work, but can be changed as needed
 rcl_re_values = ['rcl', 'road', 'centerline']
@@ -216,8 +219,6 @@ def get_local_locator(path, locname):
         if loc_full_path and loz_full_path:
             return loc_full_path, loz_full_path
 
-    # Print message if neither (or only one file) is found
-    print(f"Could not find both files {loc} or {loz} in: {path}. A new locator will be created")
     return loc_full_path, loz_full_path
 
 
@@ -267,9 +268,9 @@ def create_local_locator(layer, locname):
                 arcpy.geocoding.RebuildAddressLocator(loc)
                 print(f"{loc} rebuilt successfully.")
 
-            except Exception:
-                if ask_yes_no("Could not rebuild {loc}. Delete it and create a new one now?") is True:
-                    # Note: locks can cause this
+            except Exception as exc:
+                if ask_yes_no(f"Could not rebuild {loc}. Delete it and create a new one now?") is True:
+                    print("Note: The locator being open in a Pro project would cause a lock & return this error.")
                     os.remove(loc)  # If yes, remove the existing .loc
                     os.remove(loz)  # ...and the .loz
 
@@ -284,7 +285,7 @@ def create_local_locator(layer, locname):
                     )
                     print(f"{loc} rebuilt successfully.")
                 else:
-                    print(f"Could not rebuild {loc}.")
+                    print(f"Could not rebuild {loc}. {exc}")
 
     except arcpy.ExecuteError:
         print(f"ArcPy error: {arcpy.GetMessages(2)}")
@@ -304,7 +305,7 @@ def check_hosted_layer(profile, item_id):
         # Print and return the item if it exists. Return error otherwise
         if "layers" in item:
             for layer in item.layers:
-                print(f"Layer to download locally: {layer.properties.name} (Item ID: {item_id})")
+                # print(f"Layer to download locally: {layer.properties.name} (Item ID: {item_id})")
                 return item
         else:
             print(f"Error getting layer with item id: '{item_id}'")
@@ -313,57 +314,58 @@ def check_hosted_layer(profile, item_id):
         print(f"An error occurred: {e}")
 
 
-def publish_locator(profile, locname):
+def publish_locator(profile, locname, desc, batchsize, sharing, hosted_folder):
     """Check portal for a matching hosting locator. Return the local item and its Item ID if found"""
-    try:
-        # Load the saved profile and search for the locator
-        gis = GIS(profile=profile)
-        # search_result = gis.content.search(query='type:Geocode Service', item_type='Service', max_items=50)
-        #
-        # # Filter results for a specified locator name using regular expression matching
-        # matching_locators = [
-        #     item for item in search_result if re.search(pattern=locname, string=str(item), flags=re.IGNORECASE)
-        # ]
-        #
-        # # Handle scenarios based on the number of matching results
-        # if not matching_locators:
-        #     print(f"No geocode services with the name '{locname}' found in the specified profile.")
-        #     return
-        # elif len(matching_locators) > 1:
-        #     print(f"Multiple geocode services with a name similar to '{locname}' found. "
-        #           "Please refine the locator name or search criteria.")
-        #     return
 
-        # Extract locator properties to be used for publishing logic
-        locdata, _ = get_local_locator(path=locator_folder, locname=locname)
-        sddraft_path = f"{downloads_dir}\\{locname}.sddraft"  # Folder name + locator name
+    # Set variables to be used for locator creation
+    locdata, _ = get_local_locator(path=locator_folder, locname=locname)        # Fetching local .loc file
+    sddraft_path = os.path.join(downloads_dir, locname + ".sddraft")            # Path to service draft (.sddraft)
+    sd_path = os.path.join(downloads_dir, locname + ".sd")                      # Path to final service draft (.sd)
 
-        # Create the locator draft and rename the .sddraft file to a .sd file
-        arcpy.CreateGeocodeSDDraft(loc_path=locdata,
-                                   out_sddraft=sddraft_path,    # Creates {locname}.sddraft file
-                                   service_name=locname,
-                                   server_type='ARCGIS_SERVER',
-                                   folder_name='Locators',
-                                   summary='This is a test',
-                                   max_result_size=500,
-                                   max_batch_size=1000,
-                                   suggested_batch_size=1000,
-                                   # supported_operations=["GEOCODE", "REVERSE_GEOCODE", "SUGGEST"],
-                                   overwrite_existing_service=True
-                                   )
+    # Step 1: Create a definition draft (.sddraft)
+    arcpy.CreateGeocodeSDDraft(loc_path=locdata,
+                               out_sddraft=sddraft_path,    # Creates {locname}.sddraft file
+                               service_name=locname,
+                               connection_file_path=ags_conn,
+                               folder_name=hosted_folder,
+                               summary=desc,                    # Made an argument to allow for customizable metadata
+                               max_result_size=5,               # Max number returned for single address geocodes
+                               max_batch_size=batchsize,        # Limit for batch processing (default is 1000)
+                               suggested_batch_size=batchsize,  # Limit for batch processing (default is 1000)
+                               overwrite_existing_service=True)
 
-        # Stage and upload the service definition file to publish
-        sd_path = os.path.join(downloads_dir, locname + ".sd")
-        arcpy.server.StageService(in_service_definition_draft=sddraft_path,
-                                  out_service_definition=sd_path,
-                                  staging_version=330)
-        print(f"Staging successful")
+    # Step 2: Stage the service definition (convert the .sddraft to .sd)
+    arcpy.server.StageService(in_service_definition_draft=sddraft_path, out_service_definition=sd_path)
+    # Troubleshooting tip: Number changes with enterprise updates
 
-        arcpy.UploadServiceDefinition_server(in_sd_file=sddraft_path,
-                                             in_server='https://arcgis.shelbycounty911.org/server',
-                                             in_organization='SHARE_ORGANIZATION',
-                                             )
-        print("Service definition uploaded successfully.")
+    # Step 3: Upload the service definition
+    arcpy.UploadServiceDefinition_server(in_sd_file=sddraft_path,
+                                         in_server='https://arcgis.shelbycounty911.org/server',)
+    # Also delete .sd and .sddraft files now that they're no longer needed
+    os.remove(sddraft_path)
+    os.remove(sd_path)
+
+    # Step 4: Search for item in portal, move it to the appropriate folder, and share it with the org or public
+    try:    # Note: This is needed because these settings are not honored when sharing a draft to ArcGIS Server
+        gis = GIS(profile=profile)  # Load the saved profile and search for the locator
+        search_result = gis.content.search(query=f"title:{locname}", item_type='Geocode Service', max_items=5)
+
+        # Handle scenarios based on the number of matching results
+        if search_result is None:
+            print(f"Error: Could not find '{locname}'. Exciting tool...")
+            print(f"Troubleshooting tips: 1) make sure that the connection to portal using the {profile} is valid; "
+                  f"2) verify that the service exists; "
+                  f"3) Make sure that the user used to sign in has permissions to access the service")
+            exit()
+        elif len(search_result) > 1:    # This should not be possible, but adding just in case
+            print(f"Warning: Multiple geocode services with a name similar to '{locname}' found. Exiting tool...")
+            exit()
+        else:
+            item = search_result[0]     # Only expect 1 result at this point. Fetch it
+            # print(f"Fetching item: '{item}'")
+            item.move(hosted_folder)
+            item.sharing.sharing_level = sharing
+            print(f"Locator '{locname}' saved successfully.")
 
     except Exception as exc:
         print(f"An error occurred: {exc}")
@@ -374,19 +376,37 @@ def publish_locator(profile, locname):
 # check_and_validate_profile(agol_profile_name)
 # check_and_validate_profile(portal_profile_name)
 # print(" ")  # Printing space for legibility of returned text
-#
-# # Step 2: Download a copy of hosted layers that are needed for the locators
-# print("Step 2: Downloading a copy of hosted layers that are needed for the locators...")
-# download_files(path=local_gdb_dir, gdb_name=local_gdb_name, layer_name=ssap_name,
-#                item_id='ab59956e886f403e8f427c2d675af4c3')
-# download_files(path=local_gdb_dir, gdb_name=local_gdb_name, layer_name=rcl_name,
-#                item_id='075860be1be94e8785afd6da1b75944e')
-# print(" ")  # Printing space for legibility of returned text
+
+
+# Step 2: Download a copy of hosted layers that are needed for the locators
+print("Step 2: Downloading a copy of hosted layers that are needed for the locators...")
+download_files(path=local_gdb_dir, gdb_name=local_gdb_name, layer_name=ssap_name,
+               item_id='ab59956e886f403e8f427c2d675af4c3')
+download_files(path=local_gdb_dir, gdb_name=local_gdb_name, layer_name=rcl_name,
+               item_id='075860be1be94e8785afd6da1b75944e')
+print(" ")  # Printing space for legibility of returned text
+
 
 # Step 3: Search for and find all relevant locators both in the local file system and the hosting server
 print("Step 3: Create or rebuild locators...")
-# create_local_locator(layer=rcl_name, locname='StreetAddressStandalone')
-publish_locator(profile=portal_profile_name, locname='StreetAddressStandalone')
+
+'''Locator to rebuild: StreetAddressStandalone'''
+create_local_locator(layer='RoadCenterlines', locname='StreetAddressStandalone')
+publish_locator(profile=portal_profile_name, locname='StreetAddressStandalone',
+                desc='Streets-only locator for use in batch geocoding', batchsize=5000, sharing='ORG',
+                hosted_folder='Locators')
+
+'''Locator to rebuild: PointAddressStandalone'''
+create_local_locator(layer='AddressPoints', locname='PointAddressStandalone')
+publish_locator(profile=portal_profile_name, locname='PointAddressStandalone',
+                desc='Address-only locator for use in batch geocoding', batchsize=5000, sharing='ORG',
+                hosted_folder='Locators')
+
+# '''Locator to rebuild: PointAddressStandalone'''
+# create_local_locator(layer='AddressPoints', locname='PointAddressStandalone')
+# publish_locator(profile=portal_profile_name, locname='PointAddressStandalone',
+#                 desc='Address-only locator for use in batch geocoding', batchsize=5000, sharing='ORG',
+#                 hosted_folder='Locators')
 print(" ")  # Printing space for legibility of returned text
 
 # Step 4
