@@ -3,8 +3,6 @@
 
 
 import re
-
-import arcgis.gis
 from arcgis.gis import GIS
 import os
 import arcpy
@@ -23,8 +21,7 @@ ags_conn = f"C:\\GIS\\Automation\\Radius\\Radius Updates\\arcgis_server_connecti
 # Critical default parameters. Should always work, but can be changed as needed
 rcl_re_values = ['rcl', 'road', 'centerline']
 ssap_re_values = ['ssap', 'address', 'structure']
-ssap_field_mapping = ['PointAddress.FEATURE_ID AddressPoints.OIRID',
-                      'PointAddress.HOUSE_NUMBER AddressPoints.STNUM',
+ssap_field_mapping = ['PointAddress.HOUSE_NUMBER AddressPoints.STNUM',
                       'PointAddress.STREET_PREFIX_DIR AddressPoints.PREDIR',
                       'PointAddress.STREET_PREFIX_TYPE AddressPoints.PRETYPE',
                       'PointAddress.STREET_NAME AddressPoints.NAME',
@@ -41,8 +38,7 @@ ssap_field_mapping = ['PointAddress.FEATURE_ID AddressPoints.OIRID',
                       'PointAddress.POSTAL AddressPoints.ZIP',
                       'PointAddress.POSTAL_EXT AddressPoints.ZIP4',
                       ]
-rcl_field_mapping = ['StreetAddress.FEATURE_ID RoadCenterlines.OIRID',
-                     'StreetAddress.HOUSE_NUMBER_FROM_LEFT RoadCenterlines.L_F_ADD',
+rcl_field_mapping = ['StreetAddress.HOUSE_NUMBER_FROM_LEFT RoadCenterlines.L_F_ADD',
                      'StreetAddress.HOUSE_NUMBER_TO_LEFT RoadCenterlines.L_T_ADD',
                      'StreetAddress.HOUSE_NUMBER_FROM_RIGHT RoadCenterlines.R_F_ADD',
                      'StreetAddress.HOUSE_NUMBER_TO_RIGHT RoadCenterlines.R_T_ADD',
@@ -60,8 +56,25 @@ rcl_field_mapping = ['StreetAddress.FEATURE_ID RoadCenterlines.OIRID',
                      'StreetAddress.POSTAL_LEFT RoadCenterlines.ZIP_L',
                      'StreetAddress.POSTAL_RIGHT RoadCenterlines.ZIP_R'
                      ]
+mlgw_units_field_mapping = ['PointAddress.HOUSE_NUMBER AddressPoints.STNUM',
+                            'PointAddress.STREET_PREFIX_DIR AddressPoints.PREDIR',
+                            'PointAddress.STREET_PREFIX_TYPE AddressPoints.PRETYPE',
+                            'PointAddress.STREET_NAME AddressPoints.NAME',
+                            'PointAddress.STREET_SUFFIX_TYPE AddressPoints.TYPE',
+                            'PointAddress.STREET_SUFFIX_DIR AddressPoints.SUFDIR',
+                            'PointAddress.SUB_ADDRESS_UNIT AddressPoints.UNIT_NUM',
+                            'PointAddress.SUB_ADDRESS_UNIT_TYPE AddressPoints.UNIT_TYPE',
+                            'PointAddress.SUB_ADDRESS_LEVEL AddressPoints.FLOOR',
+                            'PointAddress.SUB_ADDRESS_BUILDING_UNIT AddressPoints.BUILDING',
+                            'PointAddress.CITY AddressPoints.CITY',
+                            'PointAddress.SUBREGION AddressPoints.COUNTY',
+                            'PointAddress.REGION_ABBR AddressPoints.STATE',
+                            'PointAddress.POSTAL AddressPoints.ZIP',
+                            'PointAddress.POSTAL_EXT AddressPoints.ZIP4',
+                            ]
 
 # Optional default parameters. Edit as needed
+server_url = 'https://arcgis.shelbycounty911.org/server'
 default_portal_username = "sc911admin"
 default_agol_username = "Brunoblanco"
 local_gdb_name = "LocatorData.gdb"
@@ -109,6 +122,28 @@ def check_and_validate_profile(profile):
     except Exception as e:
         print(f"An error occurred while checking or creating the profile '{profile}':", e)
         return False
+
+
+def check_hosted_layer(profile, item_id):
+    """Check for the hosted layers that are needed to build geocoders"""
+    # Note: 'prof' is included here to allow the user to download any data that lives in portal too
+
+    # Load the saved profile
+    gis = GIS(profile=profile)
+
+    try:
+        # Get item based on the item id
+        item = gis.content.get(item_id)
+
+        # Print and return the item if it exists. Return error otherwise
+        if "layers" in item:
+            for layer in item.layers:
+                print(f"Layer to download locally: {layer.properties.name} (Item ID: {item_id})")
+                return item
+        else:
+            print(f"Error getting layer with item id: '{item_id}'")
+    except Exception as e:
+        print(f"An error occurred: {e}")
 
 
 def download_files(path, gdb_name, layer_name, item_id):
@@ -222,7 +257,7 @@ def get_local_locator(path, locname):
     return loc_full_path, loz_full_path
 
 
-def create_local_locator(layer, locname):
+def create_individual_loc(layer, locname):
     """Create or rebuild a local locator"""
 
     # Set local locator location and data. Fetch from other functions as necessary
@@ -272,7 +307,7 @@ def create_local_locator(layer, locname):
                 if ask_yes_no(f"Could not rebuild {loc}. Delete it and create a new one now?") is True:
                     print("Note: The locator being open in a Pro project would cause a lock & return this error.")
                     os.remove(loc)  # If yes, remove the existing .loc
-                    os.remove(loz)  # ...and the .loz
+                    os.remove(str(loz))  # ...and the .loz
 
                     # And create it again
                     arcpy.geocoding.CreateLocator(
@@ -292,84 +327,128 @@ def create_local_locator(layer, locname):
         print(f"ArcPy error: {arcpy.GetMessages(2)}")
 
 
-def check_hosted_layer(profile, item_id):
-    """Check for the hosted layers that are needed to build geocoders"""
-    # Note: 'prof' is included here to allow the user to download any data that lives in portal too
+def create_composite_loc(name, loc_type, loc1, loc1_role, loc2, loc2_role):
+    """Create composite locators"""
 
-    # Load the saved profile
-    gis = GIS(profile=profile)
+    # Set field mapping for expected scenarios. Some degree of hardcoding is unfortunately necessary here
+    PointStreetComposite = [f'Address "Address or Place" true true false 100 Text 0 0,First,#,'
+                            f'{loc1},Address,0,99,{loc2},Address,0,99;'
+                            f'Address2 "Address2" true true false 100 Text 0 0,First,#,'
+                            f'{loc1},Address2,0,99,{loc2},Address2,0,99;'
+                            f'Address3 "Address3" true true false 100 Text 0 0,First,#,'
+                            f'{loc1},Address3,0,99,{loc2},Address3,0,99;'
+                            f'Neighborhood "Neighborhood" true true false 50 Text 0 0,First,#,'
+                            f'{loc1},Neighborhood,0,49,{loc2},Neighborhood,0,49;'
+                            f'City "City" true true false 50 Text 0 0,First,#,'
+                            f'{loc1},City,0,49,{loc2},City,0,49;'
+                            f'Subregion "County" true true false 25 Text 0 0,First,#,'
+                            f'{loc1},Subregion,0,49,{loc2},Subregion,0,49;'
+                            f'Region "State" true true false 25 Text 0 0,First,#,'
+                            f'{loc1},Region,0,49,{loc2},Region,0,49;'
+                            f'Postal "ZIP" true true false 5 Text 0 0,First,#,'
+                            f'{loc1},Postal,0,19,{loc2},Postal,0,19;'
+                            f'PostalExt "ZIP4" true true false 4 Text 0 0,First,#,'
+                            f'{loc1},PostalExt,0,19,{loc2},PostalExt,0,19;'
+                            f'CountryCode "Country" true true false 5 Text 0 0,First,#,'
+                            f'{loc1},CountryCode,0,99,{loc2},CountryCode,0,99']
+    PoiComposite = ['pending']
+
+    # Check whether the locator already exists in the default locator folder. Create it if not
+    composite_loc_path = os.path.join(locator_folder, f"{name}.loc")
+    if os.path.exists(composite_loc_path):
+        print(f"{composite_loc_path} already exists. Proceeding...")
+        return composite_loc_path
+    else:
+        # Determine field mapping based on locator type
+        if loc_type == "PointStreetComposite":
+            field_mapping = "; ".join(PointStreetComposite)     # Necessary because Esri requires this as single string
+        elif loc_type == "PoiComposite":
+            field_mapping = "; ".join(PoiComposite)     # Necessary because Esri requires this as a single string
+        else:
+            print(f"Expecting 'PointStreetComposite' or 'PoiComposite', but {loc_type} was passed instead. "
+                  f"Note: These values are used to determine which kind of composite to create")
+            field_mapping = None
+
+        # Attempt to create a composite locator from scratch
+        if field_mapping is not None:
+            try:
+                arcpy.geocoding.CreateCompositeAddressLocator(
+                    in_address_locators=f"{loc1} {loc1_role}; {loc2} {loc2_role}",
+                    in_field_map=field_mapping,
+                    out_composite_address_locator=composite_loc_path)
+                print(f"Successfully created {composite_loc_path}")
+                return composite_loc_path
+            except Exception as exc:
+                arcpy.AddError(f"An unexpected error occurred: {exc}")
+        else:
+            print(f"Failed to create composite '{name}' composite locator. Exiting tool...")
+            return None
+
+
+def publish_locator(profile, locname, loc_type, desc, batchsize, sharing, hosted_folder):
+    """Publish individual or composite locators."""
+
+    # Define paths
+    sddraft_path = os.path.join(downloads_dir, locname + ".sddraft")
+    sd_path = os.path.join(downloads_dir, locname + ".sd")
 
     try:
-        # Get item based on the item id
-        item = gis.content.get(item_id)
-
-        # Print and return the item if it exists. Return error otherwise
-        if "layers" in item:
-            for layer in item.layers:
-                # print(f"Layer to download locally: {layer.properties.name} (Item ID: {item_id})")
-                return item
+        # Fetch locator data
+        if loc_type == 'Composite':
+            locdata = create_composite_loc(
+                name='Composite_CallRouting',
+                loc_type='PointStreetComposite',
+                loc1=r'\\10.10.30.59\gis\Locators\PointAddress_CallRouting.loc',
+                loc1_role="PointAddress",
+                loc2=r'\\10.10.30.59\gis\Locators\StreetAddress_CallRouting.loc',
+                loc2_role="StreetAddress"
+            )
+        elif loc_type == 'Individual':
+            locdata, _ = get_local_locator(path=locator_folder, locname=locname)
         else:
-            print(f"Error getting layer with item id: '{item_id}'")
+            raise ValueError(f"Invalid loc_type '{loc_type}'. Expecting 'Composite' or 'Individual'.")
 
-    except Exception as e:
-        print(f"An error occurred: {e}")
+        # Step 1: Create a definition draft
+        arcpy.CreateGeocodeSDDraft(loc_path=locdata, out_sddraft=sddraft_path, service_name=locname,
+                                   connection_file_path=ags_conn, folder_name=hosted_folder, summary=desc,
+                                   max_result_size=5, max_batch_size=batchsize, suggested_batch_size=batchsize,
+                                   overwrite_existing_service=True)
 
+        # Step 2: Stage the service definition
+        arcpy.server.StageService(sddraft_path, sd_path)
 
-def publish_locator(profile, locname, desc, batchsize, sharing, hosted_folder):
-    """Check portal for a matching hosting locator. Return the local item and its Item ID if found"""
-
-    # Set variables to be used for locator creation
-    locdata, _ = get_local_locator(path=locator_folder, locname=locname)        # Fetching local .loc file
-    sddraft_path = os.path.join(downloads_dir, locname + ".sddraft")            # Path to service draft (.sddraft)
-    sd_path = os.path.join(downloads_dir, locname + ".sd")                      # Path to final service draft (.sd)
-
-    # Step 1: Create a definition draft (.sddraft)
-    arcpy.CreateGeocodeSDDraft(loc_path=locdata,
-                               out_sddraft=sddraft_path,    # Creates {locname}.sddraft file
-                               service_name=locname,
-                               connection_file_path=ags_conn,
-                               folder_name=hosted_folder,
-                               summary=desc,                    # Made an argument to allow for customizable metadata
-                               max_result_size=5,               # Max number returned for single address geocodes
-                               max_batch_size=batchsize,        # Limit for batch processing (default is 1000)
-                               suggested_batch_size=batchsize,  # Limit for batch processing (default is 1000)
-                               overwrite_existing_service=True)
-
-    # Step 2: Stage the service definition (convert the .sddraft to .sd)
-    arcpy.server.StageService(in_service_definition_draft=sddraft_path, out_service_definition=sd_path)
-    # Troubleshooting tip: Number changes with enterprise updates
-
-    # Step 3: Upload the service definition
-    arcpy.UploadServiceDefinition_server(in_sd_file=sddraft_path,
-                                         in_server='https://arcgis.shelbycounty911.org/server',)
-    # Also delete .sd and .sddraft files now that they're no longer needed
-    os.remove(sddraft_path)
-    os.remove(sd_path)
-
-    # Step 4: Search for item in portal, move it to the appropriate folder, and share it with the org or public
-    try:    # Note: This is needed because these settings are not honored when sharing a draft to ArcGIS Server
-        gis = GIS(profile=profile)  # Load the saved profile and search for the locator
-        search_result = gis.content.search(query=f"title:{locname}", item_type='Geocode Service', max_items=5)
-
-        # Handle scenarios based on the number of matching results
-        if search_result is None:
-            print(f"Error: Could not find '{locname}'. Exciting tool...")
-            print(f"Troubleshooting tips: 1) make sure that the connection to portal using the {profile} is valid; "
-                  f"2) verify that the service exists; "
-                  f"3) Make sure that the user used to sign in has permissions to access the service")
-            exit()
-        elif len(search_result) > 1:    # This should not be possible, but adding just in case
-            print(f"Warning: Multiple geocode services with a name similar to '{locname}' found. Exiting tool...")
-            exit()
-        else:
-            item = search_result[0]     # Only expect 1 result at this point. Fetch it
-            # print(f"Fetching item: '{item}'")
-            item.move(hosted_folder)
-            item.sharing.sharing_level = sharing
-            print(f"Locator '{locname}' saved successfully.")
+        # Step 3: Upload the service definition
+        arcpy.UploadServiceDefinition_server(sd_path, server_url)
 
     except Exception as exc:
-        print(f"An error occurred: {exc}")
+        arcpy.AddError(f"An error occurred: {exc}")
+        return None
+
+    finally:
+        # Clean up temporary files
+        if os.path.exists(sddraft_path):
+            os.remove(sddraft_path)
+        if os.path.exists(sd_path):
+            os.remove(sd_path)
+
+    try:
+        # Step 4: Share the item
+        gis = GIS(profile=profile)
+        search_result = gis.content.search(f"title:{locname}", item_type='Geocode Service', max_items=2)
+
+        if not search_result:
+            raise ValueError(f"Locator '{locname}' not found. Please check portal connection and permissions.")
+        elif len(search_result) > 1:
+            raise ValueError(f"Multiple services with the name '{locname}' found. Ensure unique naming.")
+
+        item = search_result[0]
+        item.move(hosted_folder)
+        item.sharing.sharing_level = sharing
+        print(f"Locator '{locname}' published and shared successfully.")
+
+    except Exception as exc:
+        print(f"An error occurred in sharing: {exc}")
+        return None
 
 
 # # Step 1: Verify that both the ArcGIS Online and Portal profiles exist and can validate correctly
@@ -379,35 +458,41 @@ def publish_locator(profile, locname, desc, batchsize, sharing, hosted_folder):
 # print(" ")  # Printing space for legibility of returned text
 
 
-# Step 2: Download a copy of hosted layers that are needed for the locators
-print("Step 2: Downloading a copy of hosted layers that are needed for the locators...")
-download_files(path=local_gdb_dir, gdb_name=local_gdb_name, layer_name=ssap_name,
-               item_id='ab59956e886f403e8f427c2d675af4c3')
-download_files(path=local_gdb_dir, gdb_name=local_gdb_name, layer_name=rcl_name,
-               item_id='075860be1be94e8785afd6da1b75944e')
-print(" ")  # Printing space for legibility of returned text
-
+# # Step 2: Download a copy of hosted layers that are needed for the locators
+# print("Step 2: Downloading a copy of hosted layers that are needed for the locators...")
+# download_files(path=local_gdb_dir, gdb_name=local_gdb_name, layer_name=ssap_name,
+#                item_id='ab59956e886f403e8f427c2d675af4c3')
+# download_files(path=local_gdb_dir, gdb_name=local_gdb_name, layer_name=rcl_name,
+#                item_id='075860be1be94e8785afd6da1b75944e')
+# print(" ")  # Printing space for legibility of returned text
 
 # Step 3: Search for and find all relevant locators both in the local file system and the hosting server
 print("Step 3: Create or rebuild locators...")
 
-'''Locator to rebuild: StreetAddressStandalone'''
-create_local_locator(layer='RoadCenterlines', locname='StreetAddressStandalone')
-publish_locator(profile=portal_profile_name, locname='StreetAddressStandalone',
+'''Locator to rebuild: StreetAddress_Standalone'''
+create_individual_loc(layer='RoadCenterlines', locname='StreetAddress_Standalone')
+publish_locator(profile=portal_profile_name, locname='StreetAddress_Standalone', loc_type='Individual',
                 desc='Streets-only locator for use in batch geocoding', batchsize=5000, sharing='ORG',
                 hosted_folder='Locators')
 
-'''Locator to rebuild: PointAddressStandalone'''
-create_local_locator(layer='AddressPoints', locname='PointAddressStandalone')
-publish_locator(profile=portal_profile_name, locname='PointAddressStandalone',
+'''Locator to rebuild: PointAddress_Standalone'''
+create_individual_loc(layer='AddressPoints', locname='PointAddress_Standalone')
+publish_locator(profile=portal_profile_name, locname='PointAddress_Standalone', loc_type='Individual',
                 desc='Address-only locator for use in batch geocoding', batchsize=5000, sharing='ORG',
                 hosted_folder='Locators')
 
-# '''Locator to rebuild: PointAddressStandalone'''
-# create_local_locator(layer='AddressPoints', locname='PointAddressStandalone')
-# publish_locator(profile=portal_profile_name, locname='PointAddressStandalone',
-#                 desc='Address-only locator for use in batch geocoding', batchsize=5000, sharing='ORG',
-#                 hosted_folder='Locators')
+'''Locator to rebuild: PointAddress_CallRouting.loc'''      # No Need to publish this. Composite published instead
+create_individual_loc(layer='RoadCenterlines', locname='PointAddress_CallRouting')
+
+'''Locator to rebuild: StreetAddress_CallRouting.loc'''     # No Need to publish this. Composite published instead
+create_individual_loc(layer='AddressPoints', locname='StreetAddress_CallRouting')
+
+'''Locator to rebuild: Composite_CallRouting.loc'''     # No need to create the locator
+publish_locator(profile=portal_profile_name, locname='Composite_CallRouting', loc_type='Composite',
+                desc='Composite locator for use in call routing/call plotting applications. '
+                     'Composed of individual point and street address locators',
+                batchsize=1000, sharing='ORG',
+                hosted_folder='Locators')
 print(" ")  # Printing space for legibility of returned text
 
 # Step 4
