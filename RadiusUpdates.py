@@ -6,6 +6,7 @@ import re
 from arcgis.gis import GIS
 import os
 import arcpy
+import datetime
 
 # Critical parameters. Always make sure that they are correct
 agol_url = 'https://scecd.maps.arcgis.com'
@@ -56,22 +57,6 @@ rcl_field_mapping = ['StreetAddress.HOUSE_NUMBER_FROM_LEFT RoadCenterlines.L_F_A
                      'StreetAddress.POSTAL_LEFT RoadCenterlines.ZIP_L',
                      'StreetAddress.POSTAL_RIGHT RoadCenterlines.ZIP_R'
                      ]
-mlgw_units_field_mapping = ['PointAddress.HOUSE_NUMBER AddressPoints.STNUM',
-                            'PointAddress.STREET_PREFIX_DIR AddressPoints.PREDIR',
-                            'PointAddress.STREET_PREFIX_TYPE AddressPoints.PRETYPE',
-                            'PointAddress.STREET_NAME AddressPoints.NAME',
-                            'PointAddress.STREET_SUFFIX_TYPE AddressPoints.TYPE',
-                            'PointAddress.STREET_SUFFIX_DIR AddressPoints.SUFDIR',
-                            'PointAddress.SUB_ADDRESS_UNIT AddressPoints.UNIT_NUM',
-                            'PointAddress.SUB_ADDRESS_UNIT_TYPE AddressPoints.UNIT_TYPE',
-                            'PointAddress.SUB_ADDRESS_LEVEL AddressPoints.FLOOR',
-                            'PointAddress.SUB_ADDRESS_BUILDING_UNIT AddressPoints.BUILDING',
-                            'PointAddress.CITY AddressPoints.CITY',
-                            'PointAddress.SUBREGION AddressPoints.COUNTY',
-                            'PointAddress.REGION_ABBR AddressPoints.STATE',
-                            'PointAddress.POSTAL AddressPoints.ZIP',
-                            'PointAddress.POSTAL_EXT AddressPoints.ZIP4',
-                            ]
 
 # Optional default parameters. Edit as needed
 server_url = 'https://arcgis.shelbycounty911.org/server'
@@ -451,6 +436,23 @@ def publish_locator(profile, locname, loc_type, desc, batchsize, sharing, hosted
         return None
 
 
+def publish_vtpk(prof):
+    """Recreate vector tile packages and publish them"""
+
+    # Connect to portal and set static params
+    gis = GIS(prof)
+    date_time = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
+    aprx_path = f'Radius Dispatch Map.aprx'
+
+    # Open the ArcGIS Pro project (.aprx) that contains the maps to package and prepare to create the vtpk file
+    project = arcpy.mp.ArcGISProject()
+
+
+
+
+
+
+
 # # Step 1: Verify that both the ArcGIS Online and Portal profiles exist and can validate correctly
 # print("Step 1: Verifying existence of arcgis profiles and validating connectivity...")
 # check_and_validate_profile(agol_profile_name)
@@ -469,6 +471,19 @@ def publish_locator(profile, locname, loc_type, desc, batchsize, sharing, hosted
 # Step 3: Search for and find all relevant locators both in the local file system and the hosting server
 print("Step 3: Create or rebuild locators...")
 
+'''Locator to rebuild: PointAddress_CallRouting.loc'''      # No Need to publish this. Composite published instead
+create_individual_loc(layer='RoadCenterlines', locname='PointAddress_CallRouting')
+
+'''Locator to rebuild: StreetAddress_CallRouting.loc'''     # No Need to publish this. Composite published instead
+create_individual_loc(layer='AddressPoints', locname='StreetAddress_CallRouting')
+
+'''Locator to rebuild: Composite_CallRouting.loc'''     # No need to rebuild composites
+publish_locator(profile=portal_profile_name, locname='Composite_CallRouting', loc_type='Composite',
+                desc='Composite locator for use in call routing/call plotting applications. '
+                     'Composed of individual point and street address locators',
+                batchsize=1000, sharing='ORG',
+                hosted_folder='Locators')
+
 '''Locator to rebuild: StreetAddress_Standalone'''
 create_individual_loc(layer='RoadCenterlines', locname='StreetAddress_Standalone')
 publish_locator(profile=portal_profile_name, locname='StreetAddress_Standalone', loc_type='Individual',
@@ -481,18 +496,13 @@ publish_locator(profile=portal_profile_name, locname='PointAddress_Standalone', 
                 desc='Address-only locator for use in batch geocoding', batchsize=5000, sharing='ORG',
                 hosted_folder='Locators')
 
-'''Locator to rebuild: PointAddress_CallRouting.loc'''      # No Need to publish this. Composite published instead
-create_individual_loc(layer='RoadCenterlines', locname='PointAddress_CallRouting')
+# Next up are:
+# POI_DistanceMarkers
+# POI_Parks
+# POI_RailPosts -- merge with dist markers
+# POI_Parcels
+# Composite_POI
 
-'''Locator to rebuild: StreetAddress_CallRouting.loc'''     # No Need to publish this. Composite published instead
-create_individual_loc(layer='AddressPoints', locname='StreetAddress_CallRouting')
-
-'''Locator to rebuild: Composite_CallRouting.loc'''     # No need to create the locator
-publish_locator(profile=portal_profile_name, locname='Composite_CallRouting', loc_type='Composite',
-                desc='Composite locator for use in call routing/call plotting applications. '
-                     'Composed of individual point and street address locators',
-                batchsize=1000, sharing='ORG',
-                hosted_folder='Locators')
 print(" ")  # Printing space for legibility of returned text
 
 # Step 4
