@@ -7,6 +7,8 @@ from arcgis.gis import GIS
 import os
 import arcpy
 import datetime
+import logging
+import time
 
 # Critical parameters. Always make sure that they are correct
 agol_url = 'https://scecd.maps.arcgis.com'
@@ -67,6 +69,11 @@ ssap_name = 'AddressPoints'  # Used when saving files in local GDBs
 rcl_name = 'RoadCenterlines'  # Used when saving files in local GDBs
 home_dir = os.path.expanduser("~")
 downloads_dir = f"{home_dir}\\AppData\\Local\\Temp"  # Temp downloads location
+
+# Configure logging to output to the console
+logging.basicConfig(
+    level=logging.INFO,  # Set the level to INFO to capture all info and above messages
+    format="%(asctime)s - %(levelname)s - %(message)s")
 
 
 def ask_yes_no(question):
@@ -346,9 +353,9 @@ def create_composite_loc(name, loc_type, loc1, loc1_role, loc2, loc2_role):
     else:
         # Determine field mapping based on locator type
         if loc_type == "PointStreetComposite":
-            field_mapping = "; ".join(PointStreetComposite)     # Necessary because Esri requires this as single string
+            field_mapping = "; ".join(PointStreetComposite)  # Necessary because Esri requires this as single string
         elif loc_type == "PoiComposite":
-            field_mapping = "; ".join(PoiComposite)     # Necessary because Esri requires this as a single string
+            field_mapping = "; ".join(PoiComposite)  # Necessary because Esri requires this as a single string
         else:
             print(f"Expecting 'PointStreetComposite' or 'PoiComposite', but {loc_type} was passed instead. "
                   f"Note: These values are used to determine which kind of composite to create")
@@ -436,21 +443,66 @@ def publish_locator(profile, locname, loc_type, desc, batchsize, sharing, hosted
         return None
 
 
-def publish_vtpk(prof):
+def create_vtpk(proj_path, proj_name, map_index):
     """Recreate vector tile packages and publish them"""
 
-    # Connect to portal and set static params
-    gis = GIS(prof)
+    # Set up static params
     date_time = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
-    aprx_path = f'Radius Dispatch Map.aprx'
+    aprx_path = os.path.join(proj_path, proj_name)
+    vtpk_folder = os.path.join(proj_path, "VectorTilePackage")
+    tile_index = os.path.join(vtpk_folder, "VTPK_Data.gdb", "VTPK_Index")
 
     # Open the ArcGIS Pro project (.aprx) that contains the maps to package and prepare to create the vtpk file
-    project = arcpy.mp.ArcGISProject()
+    project = arcpy.mp.ArcGISProject(aprx_path)
+    proj_map = project.listMaps()[map_index]
+    new_vtpk = os.path.join(vtpk_folder,
+                            f"Version{map_index + 1}_{date_time}.vtpk")  # Example: \Folder\Version1_20241113.vtpk
 
+    # Set overwrite environment
+    arcpy.env.overwriteOutput = True
 
+    # Create or update tile index
+    try:
+        start_time = time.time()  # Start timing
 
+        if not os.path.exists(tile_index):
+            logging.info("Creating file GDB and vector tile index...")
+            arcpy.CreateFileGDB_management(out_folder_path=vtpk_folder, out_name='VTPK_Data.gdb')
 
+        logging.info("Creating or updating vector tile index...")
+        arcpy.CreateVectorTileIndex_management(in_map=proj_map, out_featureclass=tile_index)
 
+        end_time = time.time()  # End timing
+        logging.info("Tile index creation took %.2f seconds", end_time - start_time)
+
+    except arcpy.ExecuteError:
+        logging.error("Error in creating vector tile index: %s", arcpy.GetMessages(2))
+        return None
+
+    # Create new vtpk
+    try:
+        start_time = time.time()  # Start timing
+
+        arcpy.CreateVectorTilePackage_management(
+            in_map=proj_map,
+            output_file=new_vtpk,
+            tile_structure='INDEXED',
+            min_cached_scale=295828763.7957775,
+            max_cached_scale=141.062147,
+            index_polygons=tile_index,
+            summary=f"Vector tile package created from the '{proj_map}' in '{proj_name}' on {date_time}",
+            tags='Radius'
+        )
+
+        end_time = time.time()  # End timing
+        logging.info("Vector tile package creation took %.2f seconds", end_time - start_time)
+        logging.info("Vector tile package '%s' successfully saved to %s", new_vtpk, vtpk_folder)
+
+    except arcpy.ExecuteError:
+        logging.error("Error creating vector tile package: %s", arcpy.GetMessages(2))
+        return None
+
+    return new_vtpk
 
 
 # # Step 1: Verify that both the ArcGIS Online and Portal profiles exist and can validate correctly
@@ -468,33 +520,33 @@ def publish_vtpk(prof):
 #                item_id='075860be1be94e8785afd6da1b75944e')
 # print(" ")  # Printing space for legibility of returned text
 
-# Step 3: Search for and find all relevant locators both in the local file system and the hosting server
-print("Step 3: Create or rebuild locators...")
-
-'''Locator to rebuild: PointAddress_CallRouting.loc'''      # No Need to publish this. Composite published instead
-create_individual_loc(layer='RoadCenterlines', locname='PointAddress_CallRouting')
-
-'''Locator to rebuild: StreetAddress_CallRouting.loc'''     # No Need to publish this. Composite published instead
-create_individual_loc(layer='AddressPoints', locname='StreetAddress_CallRouting')
-
-'''Locator to rebuild: Composite_CallRouting.loc'''     # No need to rebuild composites
-publish_locator(profile=portal_profile_name, locname='Composite_CallRouting', loc_type='Composite',
-                desc='Composite locator for use in call routing/call plotting applications. '
-                     'Composed of individual point and street address locators',
-                batchsize=1000, sharing='ORG',
-                hosted_folder='Locators')
-
-'''Locator to rebuild: StreetAddress_Standalone'''
-create_individual_loc(layer='RoadCenterlines', locname='StreetAddress_Standalone')
-publish_locator(profile=portal_profile_name, locname='StreetAddress_Standalone', loc_type='Individual',
-                desc='Streets-only locator for use in batch geocoding', batchsize=5000, sharing='ORG',
-                hosted_folder='Locators')
-
-'''Locator to rebuild: PointAddress_Standalone'''
-create_individual_loc(layer='AddressPoints', locname='PointAddress_Standalone')
-publish_locator(profile=portal_profile_name, locname='PointAddress_Standalone', loc_type='Individual',
-                desc='Address-only locator for use in batch geocoding', batchsize=5000, sharing='ORG',
-                hosted_folder='Locators')
+# # Step 3: Search for and find all relevant locators both in the local file system and the hosting server
+# print("Step 3: Create or rebuild locators...")
+#
+# '''Locator to rebuild: PointAddress_CallRouting.loc'''  # No Need to publish this. Composite published instead
+# create_individual_loc(layer='RoadCenterlines', locname='PointAddress_CallRouting')
+#
+# '''Locator to rebuild: StreetAddress_CallRouting.loc'''  # No Need to publish this. Composite published instead
+# create_individual_loc(layer='AddressPoints', locname='StreetAddress_CallRouting')
+#
+# '''Locator to rebuild: Composite_CallRouting.loc'''  # No need to rebuild composites
+# publish_locator(profile=portal_profile_name, locname='Composite_CallRouting', loc_type='Composite',
+#                 desc='Composite locator for use in call routing/call plotting applications. '
+#                      'Composed of individual point and street address locators',
+#                 batchsize=1000, sharing='ORG',
+#                 hosted_folder='Locators')
+#
+# '''Locator to rebuild: StreetAddress_Standalone'''
+# create_individual_loc(layer='RoadCenterlines', locname='StreetAddress_Standalone')
+# publish_locator(profile=portal_profile_name, locname='StreetAddress_Standalone', loc_type='Individual',
+#                 desc='Streets-only locator for use in batch geocoding', batchsize=5000, sharing='ORG',
+#                 hosted_folder='Locators')
+#
+# '''Locator to rebuild: PointAddress_Standalone'''
+# create_individual_loc(layer='AddressPoints', locname='PointAddress_Standalone')
+# publish_locator(profile=portal_profile_name, locname='PointAddress_Standalone', loc_type='Individual',
+#                 desc='Address-only locator for use in batch geocoding', batchsize=5000, sharing='ORG',
+#                 hosted_folder='Locators')
 
 # Next up are:
 # POI_DistanceMarkers
@@ -502,7 +554,10 @@ publish_locator(profile=portal_profile_name, locname='PointAddress_Standalone', 
 # POI_RailPosts -- merge with dist markers
 # POI_Parcels
 # Composite_POI
-
 print(" ")  # Printing space for legibility of returned text
 
-# Step 4
+# Step 4: Rebuild VTPK files
+print("Step 4: Rebuilding vector tile packages...")
+create_vtpk(proj_path=r'\\10.10.30.59\gis\Radius', proj_name=f'Radius Dispatch Map.aprx', map_index=0)
+create_vtpk(proj_path=r'\\10.10.30.59\gis\Radius', proj_name=f'Radius Dispatch Map.aprx', map_index=1)
+print(" ")  # Printing space for legibility of returned text
