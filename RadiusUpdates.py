@@ -9,6 +9,7 @@ import arcpy
 import datetime
 import logging
 import time
+from pathlib import Path
 
 # Critical parameters. Always make sure that they are correct
 agol_url = 'https://scecd.maps.arcgis.com'
@@ -86,6 +87,29 @@ def ask_yes_no(question):
             return False
         else:
             print("Invalid response. Please answer 'yes' or 'no'.")
+
+
+def cleanup_local_files(dirpath, filetype, pattern):
+    """Clean up local files in a given directory"""
+
+    # List all files that match the file type in the given dir and filter the ones that match the re pattern
+    re_pattern = re.compile(pattern)    # Define a RegEx pattern
+    files = [file for file in os.listdir(dirpath) if file.endswith(filetype)]
+    matching_files = [file for file in files if re_pattern.search(file)]
+
+    # Proceed to deletion only if more than 1 file is returned
+    if len(matching_files) > 1:
+        # First sort by time in descending order
+        matching_files.sort(key=lambda file: os.path.getmtime(os.path.join(dirpath, file)), reverse=True)
+        for file_to_delete in matching_files[1:]:   # Then loop through the folder and remove the oldest files
+            try:
+                os.remove(os.path.join(dirpath, file_to_delete))
+                print(f"Removed old version named: {file_to_delete}")
+            except Exception as exc:
+                print(f"An error occurred while attempting to delete {file_to_delete}: {exc}")
+    else:
+        print(f"Only 1 file found in {dirpath}. Proceeding...")
+        return
 
 
 def check_and_validate_profile(profile):
@@ -284,8 +308,7 @@ def create_individual_loc(layer, locname):
                 field_mapping=field_mapping,
                 out_locator=loc,
                 language_code="ENG",
-                precision_type="GLOBAL_HIGH"
-            )
+                precision_type="GLOBAL_HIGH")
             print(f"{loc} created successfully.")
 
         # Assume that the locator already exists
@@ -308,8 +331,7 @@ def create_individual_loc(layer, locname):
                         field_mapping=field_mapping,
                         out_locator=loc,
                         language_code="ENG",
-                        precision_type="GLOBAL_HIGH"
-                    )
+                        precision_type="GLOBAL_HIGH")
                     print(f"{loc} rebuilt successfully.")
                 else:
                     print(f"Could not rebuild {loc}. {exc}")
@@ -393,18 +415,17 @@ def publish_locator(profile, locname, loc_type, desc, batchsize, sharing, hosted
                 loc1=r'\\10.10.30.59\gis\Locators\PointAddress_CallRouting.loc',
                 loc1_role="PointAddress",
                 loc2=r'\\10.10.30.59\gis\Locators\StreetAddress_CallRouting.loc',
-                loc2_role="StreetAddress"
-            )
+                loc2_role="StreetAddress")
         elif loc_type == 'Individual':
             locdata, _ = get_local_locator(path=locator_folder, locname=locname)
         else:
             raise ValueError(f"Invalid loc_type '{loc_type}'. Expecting 'Composite' or 'Individual'.")
 
         # Step 1: Create a definition draft
-        arcpy.CreateGeocodeSDDraft(loc_path=locdata, out_sddraft=sddraft_path, service_name=locname,
-                                   connection_file_path=ags_conn, folder_name=hosted_folder, summary=desc,
-                                   max_result_size=5, max_batch_size=batchsize, suggested_batch_size=batchsize,
-                                   overwrite_existing_service=True)
+        arcpy.CreateGeocodeSDDraft(
+            loc_path=locdata, out_sddraft=sddraft_path, service_name=locname, connection_file_path=ags_conn,
+            folder_name=hosted_folder, summary=desc, max_result_size=5, max_batch_size=batchsize,
+            suggested_batch_size=batchsize, overwrite_existing_service=True)
 
         # Step 2: Stage the service definition
         arcpy.server.StageService(sddraft_path, sd_path)
@@ -466,14 +487,11 @@ def create_vtpk(proj_path, proj_name, map_index):
         start_time = time.time()  # Start timing
 
         if not os.path.exists(tile_index):
-            logging.info("Creating file GDB and vector tile index...")
             arcpy.CreateFileGDB_management(out_folder_path=vtpk_folder, out_name='VTPK_Data.gdb')
 
-        logging.info("Creating or updating vector tile index...")
         arcpy.CreateVectorTileIndex_management(in_map=proj_map, out_featureclass=tile_index)
-
         end_time = time.time()  # End timing
-        logging.info("Tile index creation took %.2f seconds", end_time - start_time)
+        logging.info("Tile index created. Time lapsed: %.2f seconds", end_time - start_time)
 
     except arcpy.ExecuteError:
         logging.error("Error in creating vector tile index: %s", arcpy.GetMessages(2))
@@ -482,7 +500,6 @@ def create_vtpk(proj_path, proj_name, map_index):
     # Create new vtpk
     try:
         start_time = time.time()  # Start timing
-
         arcpy.CreateVectorTilePackage_management(
             in_map=proj_map,
             output_file=new_vtpk,
@@ -491,18 +508,51 @@ def create_vtpk(proj_path, proj_name, map_index):
             max_cached_scale=141.062147,
             index_polygons=tile_index,
             summary=f"Vector tile package created from the '{proj_map}' in '{proj_name}' on {date_time}",
-            tags='Radius'
-        )
+            tags='Radius')
 
         end_time = time.time()  # End timing
-        logging.info("Vector tile package creation took %.2f seconds", end_time - start_time)
-        logging.info("Vector tile package '%s' successfully saved to %s", new_vtpk, vtpk_folder)
-
+        logging.info("Vector tile package '%s' successfully saved to %s. Time lapsed: %.2f seconds",
+                     new_vtpk, vtpk_folder, end_time - start_time)
     except arcpy.ExecuteError:
         logging.error("Error creating vector tile package: %s", arcpy.GetMessages(2))
         return None
-
     return new_vtpk
+
+
+def publish_vtpk(prof, itemid, dirpath, vtpk_version, desc):
+    """Publish vector tile packages and replace existing hosted tile layers to preserve ItemIDs"""
+
+    # First connect to portal using a saved profile
+    gis = GIS(profile=prof)
+
+    pattern = re.compile(pattern=f"Version{vtpk_version}", flags=re.IGNORECASE)
+
+    # Fetch local vtpk file
+    vtpk_files = [file for file in os.listdir(dirpath) if file.endswith('.vtpk')]
+    matching_file = [file for file in vtpk_files if pattern.search(file)]
+
+    if len(matching_file) > 1 or len(matching_file) == 0:
+        print(f"Error: Expecting exactly ONE vector tile package in {dirpath}. Got {len(matching_file)} instead")
+        matching_file = None
+        return matching_file
+    else:
+        vtpk_path = os.path.join(dirpath, matching_file[0])
+
+    # Upload vector tile package file to portal
+    item_properties = {
+        "title": 'test',
+        "tags": 'Radius',
+        "type": "Vector Tile Package",
+        "description": desc}
+    vtpk_item = gis.content.add(item_properties=item_properties, data=vtpk_path)
+    vtpk_service_item = vtpk_item.publish()
+
+    # Finally, replace existing item in portal. Need an item ID
+    try:
+        gis.content.replace_service(itemid, vtpk_service_item.id)
+        print(f"Successfully published '{vtpk_service_item.name}'")
+    except Exception as exc:
+        print(f"Error publishing vector tile package: {exc}")
 
 
 # # Step 1: Verify that both the ArcGIS Online and Portal profiles exist and can validate correctly
@@ -519,6 +569,7 @@ def create_vtpk(proj_path, proj_name, map_index):
 # download_files(path=local_gdb_dir, gdb_name=local_gdb_name, layer_name=rcl_name,
 #                item_id='075860be1be94e8785afd6da1b75944e')
 # print(" ")  # Printing space for legibility of returned text
+
 
 # # Step 3: Search for and find all relevant locators both in the local file system and the hosting server
 # print("Step 3: Create or rebuild locators...")
@@ -554,10 +605,17 @@ def create_vtpk(proj_path, proj_name, map_index):
 # POI_RailPosts -- merge with dist markers
 # POI_Parcels
 # Composite_POI
-print(" ")  # Printing space for legibility of returned text
+# print(" ")  # Printing space for legibility of returned text
+
 
 # Step 4: Rebuild VTPK files
 print("Step 4: Rebuilding vector tile packages...")
-create_vtpk(proj_path=r'\\10.10.30.59\gis\Radius', proj_name=f'Radius Dispatch Map.aprx', map_index=0)
+# create_vtpk(proj_path=r'\\10.10.30.59\gis\Radius', proj_name=f'Radius Dispatch Map.aprx', map_index=0)
+# cleanup_local_files(dirpath=r'\\10.10.30.59\gis\Radius\VectorTilePackage', filetype=r'.vtpk', pattern='Version1')
+
 create_vtpk(proj_path=r'\\10.10.30.59\gis\Radius', proj_name=f'Radius Dispatch Map.aprx', map_index=1)
+cleanup_local_files(dirpath=r'\\10.10.30.59\gis\Radius\VectorTilePackage', filetype=r'.vtpk', pattern='Version2')
+publish_vtpk(prof="portal", itemid='046cd18e10364e979d8bb824cbc0e2c5',
+             dirpath=r'\\10.10.30.59\gis\Radius\VectorTilePackage', vtpk_version=2, desc='This is a test')
+
 print(" ")  # Printing space for legibility of returned text
