@@ -93,7 +93,7 @@ def cleanup_local_files(dirpath, filetype, pattern):
     """Clean up local files in a given directory"""
 
     # List all files that match the file type in the given dir and filter the ones that match the re pattern
-    re_pattern = re.compile(pattern)    # Define a RegEx pattern
+    re_pattern = re.compile(pattern)  # Define a RegEx pattern
     files = [file for file in os.listdir(dirpath) if file.endswith(filetype)]
     matching_files = [file for file in files if re_pattern.search(file)]
 
@@ -101,10 +101,10 @@ def cleanup_local_files(dirpath, filetype, pattern):
     if len(matching_files) > 1:
         # First sort by time in descending order
         matching_files.sort(key=lambda file: os.path.getmtime(os.path.join(dirpath, file)), reverse=True)
-        for file_to_delete in matching_files[1:]:   # Then loop through the folder and remove the oldest files
+        for file_to_delete in matching_files[1:]:  # Then loop through the folder and remove the oldest files
             try:
                 os.remove(os.path.join(dirpath, file_to_delete))
-                print(f"Removed old version named: {file_to_delete}")
+                # print(f"Removed old version named: {file_to_delete}")
             except Exception as exc:
                 print(f"An error occurred while attempting to delete {file_to_delete}: {exc}")
     else:
@@ -148,8 +148,7 @@ def check_hosted_layer(profile, item_id):
     gis = GIS(profile=profile)
 
     try:
-        # Get item based on the item id
-        item = gis.content.get(item_id)
+        item = gis.content.get(item_id)     # Get item based on the item id
 
         # Print and return the item if it exists. Return error otherwise
         if "layers" in item:
@@ -181,23 +180,13 @@ def download_files(path, gdb_name, layer_name, item_id):
         # Create the file gdb if it does not exist
         if not arcpy.Exists(new_gdb_path):
             arcpy.CreateFileGDB_management(downloads_dir, gdb_name)
-
-            # Save feature set (layer) in the new empty gdb
-            feature_set.save(new_gdb_path, layer_name)
-
-        # Save feature set (layer) in the existing gdb
-        else:
-            # But first make sure to delete the existing fc if it already exists
+            feature_set.save(new_gdb_path, layer_name)      # Save feature set (layer) in the new empty gdb
+        else:   # Save feature set (layer) in the existing gdb
             if arcpy.Exists(new_fc):
-                arcpy.Delete_management(new_fc)
-
-                # Now write the new fc
-                feature_set.save(new_gdb_path, layer_name)
-
+                arcpy.Delete_management(new_fc)             # Delete the existing fc if it already exists
+                feature_set.save(new_gdb_path, layer_name)  # And write the new fc
             else:
-                # Now write the new fc
                 feature_set.save(new_gdb_path, layer_name)
-
     except Exception as e:
         print(f"An error occurred: {e}")
 
@@ -211,16 +200,11 @@ def download_files(path, gdb_name, layer_name, item_id):
             # Then copy the data we just downloaded from the temp location to the permanent location
             arcpy.management.Copy(in_data=new_fc, out_data=existing_fc)
             print(f"{layer_name} successfully saved to {existing_gdb_path}")
-
-        # If gdb already exists, skip its creation and copy data directly
+            # If gdb already exists, skip its creation and copy data directly
         else:
-            # First delete the existing feature class (override = delete + add)
-            arcpy.management.Delete(existing_fc)
-
-            # Then copy the new layer to the existing location
-            arcpy.management.Copy(in_data=new_fc, out_data=existing_fc)
+            arcpy.management.Delete(existing_fc)    # Delete the existing feature class (override = delete + add)
+            arcpy.management.Copy(in_data=new_fc, out_data=existing_fc)     # Then copy & paste the new layer
             print(f"{layer_name} successfully saved to {existing_gdb_path}")
-
     except Exception as e:
         print(f"An error occurred: {e}")
 
@@ -476,29 +460,23 @@ def create_vtpk(proj_path, proj_name, map_index):
     # Open the ArcGIS Pro project (.aprx) that contains the maps to package and prepare to create the vtpk file
     project = arcpy.mp.ArcGISProject(aprx_path)
     proj_map = project.listMaps()[map_index]
-    new_vtpk = os.path.join(vtpk_folder,
-                            f"Version{map_index + 1}_{date_time}.vtpk")  # Example: \Folder\Version1_20241113.vtpk
+    new_vtpk = os.path.join(vtpk_folder, f"Version{map_index + 1}_{date_time}.vtpk")  # Eg: \Dir\Version1_20241113.vtpk
 
     # Set overwrite environment
     arcpy.env.overwriteOutput = True
 
-    # Create or update tile index
-    try:
+    try:  # Create or update tile index
         start_time = time.time()  # Start timing
-
         if not os.path.exists(tile_index):
             arcpy.CreateFileGDB_management(out_folder_path=vtpk_folder, out_name='VTPK_Data.gdb')
-
         arcpy.CreateVectorTileIndex_management(in_map=proj_map, out_featureclass=tile_index)
         end_time = time.time()  # End timing
-        logging.info("Tile index created. Time lapsed: %.2f seconds", end_time - start_time)
-
+        # logging.info("Tile index created. Time lapsed: %.2f seconds", end_time - start_time)
     except arcpy.ExecuteError:
         logging.error("Error in creating vector tile index: %s", arcpy.GetMessages(2))
         return None
 
-    # Create new vtpk
-    try:
+    try:  # Create new vtpk
         start_time = time.time()  # Start timing
         arcpy.CreateVectorTilePackage_management(
             in_map=proj_map,
@@ -507,52 +485,84 @@ def create_vtpk(proj_path, proj_name, map_index):
             min_cached_scale=295828763.7957775,
             max_cached_scale=141.062147,
             index_polygons=tile_index,
-            summary=f"Vector tile package created from the '{proj_map}' in '{proj_name}' on {date_time}",
+            summary=f"Shelby County 9-1-1 Vector Tile Package (Version{map_index + 1})",
             tags='Radius')
-
         end_time = time.time()  # End timing
-        logging.info("Vector tile package '%s' successfully saved to %s. Time lapsed: %.2f seconds",
-                     new_vtpk, vtpk_folder, end_time - start_time)
+        # logging.info("Vector tile package '%s' successfully saved to %s. Time lapsed: %.2f seconds",
+        #              new_vtpk, vtpk_folder, end_time - start_time)
     except arcpy.ExecuteError:
         logging.error("Error creating vector tile package: %s", arcpy.GetMessages(2))
         return None
     return new_vtpk
 
 
-def publish_vtpk(prof, itemid, dirpath, vtpk_version, desc):
+def publish_vtpk(itemid, vtpk_version, sharing, desc):
     """Publish vector tile packages and replace existing hosted tile layers to preserve ItemIDs"""
 
-    # First connect to portal using a saved profile
+    # Connect to portal using a saved profile and set static params
+    prof = 'portal'  # Could be made an argument if needed
     gis = GIS(profile=prof)
-
-    pattern = re.compile(pattern=f"Version{vtpk_version}", flags=re.IGNORECASE)
+    date_time = datetime.datetime.now().strftime("%Y%m%d%H%M%S")  # Attached to svc name to avoid duplicate issues
+    dirpath = r'\\10.10.30.59\gis\Radius\VectorTilePackage'  # Could be made an argument if needed
+    pattern = re.compile(pattern=f"Version{vtpk_version}", flags=re.IGNORECASE)  # Example: "Version1"
+    arcpy.env.overwriteOutput = True
 
     # Fetch local vtpk file
     vtpk_files = [file for file in os.listdir(dirpath) if file.endswith('.vtpk')]
     matching_file = [file for file in vtpk_files if pattern.search(file)]
 
-    if len(matching_file) > 1 or len(matching_file) == 0:
+    # Return the matching file
+    if len(matching_file) != 1:
         print(f"Error: Expecting exactly ONE vector tile package in {dirpath}. Got {len(matching_file)} instead")
-        matching_file = None
-        return matching_file
-    else:
-        vtpk_path = os.path.join(dirpath, matching_file[0])
+        return None
+    vtpk_path = os.path.join(dirpath, matching_file[0])
 
     # Upload vector tile package file to portal
     item_properties = {
-        "title": 'test',
+        "title": f"RadiusBasemap_Version{vtpk_version}_{date_time}",  # Example: RadiusBasemap_Version1_20241115113701
         "tags": 'Radius',
         "type": "Vector Tile Package",
         "description": desc}
-    vtpk_item = gis.content.add(item_properties=item_properties, data=vtpk_path)
+    vtpk_item = gis.content.add(item_properties=item_properties, data=vtpk_path, hosted_folder='Vector Tile Packages')
     vtpk_service_item = vtpk_item.publish()
 
-    # Finally, replace existing item in portal. Need an item ID
-    try:
-        gis.content.replace_service(itemid, vtpk_service_item.id)
-        print(f"Successfully published '{vtpk_service_item.name}'")
-    except Exception as exc:
-        print(f"Error publishing vector tile package: {exc}")
+    search_results = gis.content.search(query=f"id:{itemid}", max_items=1)
+    print(search_results)
+    if len(search_results) > 0:
+        try:
+            # Replace existing item in portal. Old version is archived. Set Sharing to Public
+            gis.content.replace_service(itemid, vtpk_service_item.id)
+            vtpk_item.sharing.sharing_level = sharing
+            print(f"Successfully published 'RadiusBasemap_Version{vtpk_version}_{date_time}'")
+        except Exception as exc:
+            print(f"Error publishing vector tile package: {exc}")
+    else:
+        vtpk_service_item.sharing.sharing_level = sharing
+        print(f"ItemID: '{itemid}' not found. Leaving new item (ItemID: '{vtpk_service_item.id}') as is")
+        print("WARNING: Applications that depend on static ItemIDs may break")
+
+
+def purge_portal_files(re_pattern, layer_type):
+    """Function specifically built to clean up old vector tile packages from Portal"""
+
+    # Connect to portal and list all services
+    gis = GIS(profile='portal')
+    results = gis.content.search(query="*", item_type=layer_type, max_items=100)
+
+    # Using regex, filter results, sort in descending order, and return all but the latest [1:]
+    pattern = str(re_pattern)
+    filtered_items = [item for item in results if re.search(pattern, item.title.strip(), re.IGNORECASE)]
+    sorted_items = sorted(filtered_items, key=lambda x: x.title, reverse=True)
+    items_to_delete = sorted_items[1:]
+    print(f"Old version(s) found: {items_to_delete}")
+
+    # Delete the oldest items
+    for item in items_to_delete:
+        try:
+            item.delete()
+            print(f"Deleted item: {item.title}")
+        except Exception as e:
+            print(f"Error deleting item {item.title}: {e}")
 
 
 # # Step 1: Verify that both the ArcGIS Online and Portal profiles exist and can validate correctly
@@ -608,14 +618,25 @@ def publish_vtpk(prof, itemid, dirpath, vtpk_version, desc):
 # print(" ")  # Printing space for legibility of returned text
 
 
-# Step 4: Rebuild VTPK files
-print("Step 4: Rebuilding vector tile packages...")
-# create_vtpk(proj_path=r'\\10.10.30.59\gis\Radius', proj_name=f'Radius Dispatch Map.aprx', map_index=0)
-# cleanup_local_files(dirpath=r'\\10.10.30.59\gis\Radius\VectorTilePackage', filetype=r'.vtpk', pattern='Version1')
+# Step 4: Rebuild and publish VTPK files
+print("Step 4: Rebuilding and publishing vector tile packages...")
+create_vtpk(proj_path=r'\\10.10.30.59\gis\Radius', proj_name=f'Radius Dispatch Map.aprx', map_index=0)
+cleanup_local_files(dirpath=r'\\10.10.30.59\gis\Radius\VectorTilePackage', filetype=r'.vtpk', pattern='Version1')
+publish_vtpk(itemid='kjhghsdg98667hs', vtpk_version=1, sharing='EVERYONE',
+             desc='Vector tile package intended to be used WITHOUT imagery overlaid on top')
 
 create_vtpk(proj_path=r'\\10.10.30.59\gis\Radius', proj_name=f'Radius Dispatch Map.aprx', map_index=1)
 cleanup_local_files(dirpath=r'\\10.10.30.59\gis\Radius\VectorTilePackage', filetype=r'.vtpk', pattern='Version2')
-publish_vtpk(prof="portal", itemid='046cd18e10364e979d8bb824cbc0e2c5',
-             dirpath=r'\\10.10.30.59\gis\Radius\VectorTilePackage', vtpk_version=2, desc='This is a test')
-
+publish_vtpk(itemid='92fc3f9530d44d78bedb3aa89fe6dea6', vtpk_version=2, sharing='EVERYONE',
+             desc='Vector tile package intended to be used WITH imagery overlaid on top')
 print(" ")  # Printing space for legibility of returned text
+
+
+# Step 5: Clean up old files in locally and in Portal
+print("Cleaning up old files locally and in portal...")
+# IMPORTANT. Be sure to test ReGex prior to changing re_pattern
+purge_portal_files(re_pattern=r"Version1_\d{14}", layer_type="Vector Tile Package")
+purge_portal_files(re_pattern=r"Version1_\d{14}", layer_type="Vector Tile Layer")
+purge_portal_files(re_pattern=r"Version2_\d{14}", layer_type="Vector Tile Package")
+purge_portal_files(re_pattern=r"Version2_\d{14}", layer_type="Vector Tile Layer")
+print("Done cleaning up old files")
