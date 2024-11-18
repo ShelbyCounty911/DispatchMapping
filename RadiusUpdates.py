@@ -71,6 +71,7 @@ rcl_name = 'RoadCenterlines'  # Used when saving files in local GDBs
 home_dir = os.path.expanduser("~")
 downloads_dir = f"{home_dir}\\AppData\\Local\\Temp"  # Temp downloads location
 
+
 # Configure logging to output to the console
 logging.basicConfig(
     level=logging.INFO,  # Set the level to INFO to capture all info and above messages
@@ -521,9 +522,10 @@ def publish_vtpk(itemid, vtpk_version, sharing, desc):
     item_properties = {
         "title": f"RadiusBasemap_Version{vtpk_version}_{date_time}",  # Example: RadiusBasemap_Version1_20241115113701
         "tags": 'Radius',
-        "type": "Vector Tile Package",
-        "description": desc}
-    vtpk_item = gis.content.add(item_properties=item_properties, data=vtpk_path, hosted_folder='Vector Tile Packages')
+        "type": 'Vector Tile Package',
+        "description": desc,
+        "access": 'public'}
+    vtpk_item = gis.content.add(item_properties=item_properties, data=vtpk_path)
     vtpk_service_item = vtpk_item.publish()
 
     search_results = gis.content.search(query=f"id:{itemid}", max_items=1)
@@ -563,6 +565,11 @@ def purge_portal_files(re_pattern, layer_type):
             print(f"Deleted item: {item.title}")
         except Exception as e:
             print(f"Error deleting item {item.title}: {e}")
+
+
+# NEXT UP: Create quick function to move items to folder.
+# Read "Using folders to organize your content here:
+# https://developers.arcgis.com/python/latest/guide/accessing-and-creating-content/
 
 
 # # Step 1: Verify that both the ArcGIS Online and Portal profiles exist and can validate correctly
