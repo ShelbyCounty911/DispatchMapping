@@ -9,18 +9,15 @@ import arcpy
 import datetime
 import logging
 import time
-from pathlib import Path
 
 # Critical parameters. Always make sure that they are correct
 agol_url = 'https://scecd.maps.arcgis.com'
 portal_url = 'https://arcgis.shelbycounty911.org/portal'
 agol_profile_name = 'agol'
 portal_profile_name = 'portal'
-ssap_itemid = 'ab59956e886f403e8f427c2d675af4c3'  # Item ID of address point layer
-rcl_itemid = '075860be1be94e8785afd6da1b75944e'  # Item ID of road centerlines layer
 locator_folder = r"\\10.10.30.59\gis\Locators"  # Local directory where locators are saved
 local_gdb_dir = r"\\10.10.30.59\gis\Locators\Data"  # Local directory where data for locators is saved
-ags_conn = f"C:\\GIS\\Automation\\Radius\\Radius Updates\\arcgis_server_connection.ags"
+ags_conn = "C:\\GIS\\Automation\\Radius\\Radius Updates\\arcgis_server_connection.ags"
 
 # Critical default parameters. Should always work, but can be changed as needed
 rcl_re_values = ['rcl', 'road', 'centerline']
@@ -60,6 +57,8 @@ rcl_field_mapping = ['StreetAddress.HOUSE_NUMBER_FROM_LEFT RoadCenterlines.L_F_A
                      'StreetAddress.POSTAL_LEFT RoadCenterlines.ZIP_L',
                      'StreetAddress.POSTAL_RIGHT RoadCenterlines.ZIP_R'
                      ]
+home_dir = os.path.expanduser("~")
+downloads_dir = f"{home_dir}\\AppData\\Local\\Temp"  # Temp downloads location
 
 # Optional default parameters. Edit as needed
 server_url = 'https://arcgis.shelbycounty911.org/server'
@@ -68,13 +67,11 @@ default_agol_username = "Brunoblanco"
 local_gdb_name = "LocatorData.gdb"
 ssap_name = 'AddressPoints'  # Used when saving files in local GDBs
 rcl_name = 'RoadCenterlines'  # Used when saving files in local GDBs
-home_dir = os.path.expanduser("~")
-downloads_dir = f"{home_dir}\\AppData\\Local\\Temp"  # Temp downloads location
 
 
 # Configure logging to output to the console
 logging.basicConfig(
-    level=logging.INFO,  # Set the level to INFO to capture all info and above messages
+    level=logging.ERROR,  # Change to INFO if troubleshooting
     format="%(asctime)s - %(levelname)s - %(message)s")
 
 
@@ -109,7 +106,7 @@ def cleanup_local_files(dirpath, filetype, pattern):
             except Exception as exc:
                 print(f"An error occurred while attempting to delete {file_to_delete}: {exc}")
     else:
-        print(f"Only 1 file found in {dirpath}. Proceeding...")
+        # print(f"Only 1 file found in {dirpath}. Proceeding...")
         return
 
 
@@ -497,7 +494,7 @@ def create_vtpk(proj_path, proj_name, map_index):
     return new_vtpk
 
 
-def publish_vtpk(itemid, vtpk_version, sharing, desc):
+def publish_vtpk(itemid, vtpk_version, sharing, description):
     """Publish vector tile packages and replace existing hosted tile layers to preserve ItemIDs"""
 
     # Connect to portal using a saved profile and set static params
@@ -523,7 +520,7 @@ def publish_vtpk(itemid, vtpk_version, sharing, desc):
         "title": f"RadiusBasemap_Version{vtpk_version}_{date_time}",  # Example: RadiusBasemap_Version1_20241115113701
         "tags": 'Radius',
         "type": 'Vector Tile Package',
-        "description": desc,
+        "description": description,
         "access": 'public'}
     vtpk_item = gis.content.add(item_properties=item_properties, data=vtpk_path)
     vtpk_service_item = vtpk_item.publish()
@@ -544,27 +541,47 @@ def publish_vtpk(itemid, vtpk_version, sharing, desc):
         print("WARNING: Applications that depend on static ItemIDs may break")
 
 
-def purge_portal_files(re_pattern, layer_type):
+def portal_file_cleanup(re_pattern, layer_type, folder):
     """Function specifically built to clean up old vector tile packages from Portal"""
 
-    # Connect to portal and list all services
-    gis = GIS(profile='portal')
+    # Connect to portal and list all services based on layer type
+    gis = GIS(profile='portal')     # Could be made into an argument if needing to use this function for AGOL
     results = gis.content.search(query="*", item_type=layer_type, max_items=100)
 
-    # Using regex, filter results, sort in descending order, and return all but the latest [1:]
-    pattern = str(re_pattern)
-    filtered_items = [item for item in results if re.search(pattern, item.title.strip(), re.IGNORECASE)]
+    # Filter results using regex and sort by title in descending order
+    pattern = re.compile(re_pattern, re.IGNORECASE)
+    filtered_items = [item for item in results if pattern.search(item.title.strip())]
     sorted_items = sorted(filtered_items, key=lambda x: x.title, reverse=True)
-    items_to_delete = sorted_items[1:]
-    print(f"Old version(s) found: {items_to_delete}")
 
-    # Delete the oldest items
+    if not sorted_items:
+        print("No matching items found.")
+        return
+
+    # Split items into one to keep and the rest to delete
+    items_to_keep = sorted_items[0]
+    items_to_delete = sorted_items[1:]
+
+    # Delete older items
     for item in items_to_delete:
         try:
             item.delete()
-            print(f"Deleted item: {item.title}")
+            print(f"Deleted old item(s): {item.title}")
         except Exception as e:
             print(f"Error deleting item {item.title}: {e}")
+
+    # Move the remaining item to the specified folder
+    try:
+        # Get folder or create if it does not exist
+        hosted_folder = gis.content.folders.get(folder=folder)
+        if not hosted_folder:
+            gis.content.create_folder(folder)
+            print(f"Created folder: {folder}")
+
+        # Then move the item to the folder
+        items_to_keep.move(folder)    # Needs name in string format or the id
+        print(f"Moved '{items_to_keep.title}' to folder: '{folder}'")
+    except Exception as e:
+        print(f"Error moving item {items_to_keep.title} to folder '{folder}': {e}")
 
 
 # NEXT UP: Create quick function to move items to folder.
@@ -627,23 +644,24 @@ def purge_portal_files(re_pattern, layer_type):
 
 # Step 4: Rebuild and publish VTPK files
 print("Step 4: Rebuilding and publishing vector tile packages...")
-create_vtpk(proj_path=r'\\10.10.30.59\gis\Radius', proj_name=f'Radius Dispatch Map.aprx', map_index=0)
-cleanup_local_files(dirpath=r'\\10.10.30.59\gis\Radius\VectorTilePackage', filetype=r'.vtpk', pattern='Version1')
-publish_vtpk(itemid='kjhghsdg98667hs', vtpk_version=1, sharing='EVERYONE',
-             desc='Vector tile package intended to be used WITHOUT imagery overlaid on top')
+# create_vtpk(proj_path=r'\\10.10.30.59\gis\Radius', proj_name=f'Radius Dispatch Map.aprx', map_index=0)
+# cleanup_local_files(dirpath=r'\\10.10.30.59\gis\Radius\VectorTilePackage', filetype=r'.vtpk', pattern='Version1')
+# publish_vtpk(itemid='kjhghsdg98667hs', vtpk_version=1, sharing='EVERYONE',
+#              description='Vector tile package intended to be used WITHOUT imagery')
 
-create_vtpk(proj_path=r'\\10.10.30.59\gis\Radius', proj_name=f'Radius Dispatch Map.aprx', map_index=1)
+# create_vtpk(proj_path=r'\\10.10.30.59\gis\Radius', proj_name=f'Radius Dispatch Map.aprx', map_index=1)
 cleanup_local_files(dirpath=r'\\10.10.30.59\gis\Radius\VectorTilePackage', filetype=r'.vtpk', pattern='Version2')
-publish_vtpk(itemid='92fc3f9530d44d78bedb3aa89fe6dea6', vtpk_version=2, sharing='EVERYONE',
-             desc='Vector tile package intended to be used WITH imagery overlaid on top')
+publish_vtpk(itemid='ae7323f084cc4f768da6fc3c256eda61', vtpk_version=2, sharing='EVERYONE',
+             description='Vector tile package intended to be used WITH imagery')
 print(" ")  # Printing space for legibility of returned text
 
 
-# Step 5: Clean up old files in locally and in Portal
-print("Cleaning up old files locally and in portal...")
+# Step 5: Clean up old files locally and in Portal
+print("Step 5: Cleaning up old files locally and in portal...")
 # IMPORTANT. Be sure to test ReGex prior to changing re_pattern
-purge_portal_files(re_pattern=r"Version1_\d{14}", layer_type="Vector Tile Package")
-purge_portal_files(re_pattern=r"Version1_\d{14}", layer_type="Vector Tile Layer")
-purge_portal_files(re_pattern=r"Version2_\d{14}", layer_type="Vector Tile Package")
-purge_portal_files(re_pattern=r"Version2_\d{14}", layer_type="Vector Tile Layer")
+# portal_file_cleanup(re_pattern=r"Version1_\d{14}", layer_type="Vector Tile Package", folder='Vector Tile Packages')
+# portal_file_cleanup(re_pattern=r"Version1_\d{14}", layer_type="Vector Tile Layer", folder='Vector Tile Packages')
+portal_file_cleanup(re_pattern=r"Version2_\d{14}", layer_type="Vector Tile Package", folder='Vector Tile Packages')
+portal_file_cleanup(re_pattern=r"Version2_\d{14}", layer_type="Vector Tile Layer", folder='Vector Tile Packages')
 print("Done cleaning up old files")
+print(" ")  # Printing space for legibility of returned text
