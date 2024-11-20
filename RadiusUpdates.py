@@ -112,44 +112,36 @@ def cleanup_local_files(dirpath, filetype, pattern):
 
 def check_and_validate_profile(profile):
     """Check if an ArcGIS Online or Portal profile exists and is valid. Creates it if necessary."""
-    try:
-        # Determine profile type and validate connection
-        if re.search(pattern=r'agol|portal', string=profile, flags=re.IGNORECASE):
-            # Attempt to load and validate the profile
-            gis = GIS(profile=profile)
-            if gis.users.me:
-                print(f"Connection to '{profile}' is valid")
-                return True
-            else:
-                print(f"Could not connect to '{profile}'")
-                return False
-        else:
-            # If profile type is unknown, prompt for credentials to create it
-            print(f"'{profile}' did not match expected 'agol' or 'portal' naming conventions")
-            url = input("Enter URL: ")
-            username = input("Enter username: ")
-            password = input("Enter password: ")
-            GIS(url=url, username=username, password=password, profile=profile)
-            print(f"Profile '{profile}' created and saved successfully.")
-            return True
 
-    except Exception as e:
-        print(f"An error occurred while checking or creating the profile '{profile}':", e)
-        return False
+    # Determine profile type and validate connection
+    if re.search(pattern=r'agol|portal', string=profile, flags=re.IGNORECASE):
+        # Attempt to load and validate the profile
+        gis = GIS(profile=profile)
+        if gis.users.me:
+            print(f"Connection to '{profile}' is valid")
+            return True
+        else:
+            print(f"Could not connect to '{profile}'")
+            return False
+    else:   # If profile type is unknown, prompt for credentials to create it
+        print(f"'{profile}' did not match expected 'agol' or 'portal' naming conventions")
+        url = input("Enter URL: ")
+        username = input("Enter username: ")
+        password = input("Enter password: ")
+        GIS(url=url, username=username, password=password, profile=profile)
+        print(f"Profile '{profile}' created and saved successfully.")
+        return True
 
 
 def check_hosted_layer(profile, item_id):
     """Check for the hosted layers that are needed to build geocoders"""
     # Note: 'prof' is included here to allow the user to download any data that lives in portal too
 
-    # Load the saved profile
-    gis = GIS(profile=profile)
+    gis = GIS(profile=profile)  # Load saved profile
 
-    try:
+    try:    # Get item based on item id
         item = gis.content.get(item_id)     # Get item based on the item id
-
-        # Print and return the item if it exists. Return error otherwise
-        if "layers" in item:
+        if "layers" in item:    # Print and return the item if it exists. Return error otherwise
             for layer in item.layers:
                 print(f"Layer to download locally: {layer.properties.name} (Item ID: {item_id})")
                 return item
@@ -168,8 +160,7 @@ def download_files(path, gdb_name, layer_name, item_id):
     existing_gdb_path = os.path.join(path, gdb_name)  # Existing gdb where final local copies of the data reside
     existing_fc = f"{existing_gdb_path}\\{layer_name}"
 
-    # Get hosted layers from previous functions and save them in a temp downloads folder
-    try:
+    try:    # Get hosted layers from previous functions and save them in a temp downloads folder
         # Fetch layer
         item = check_hosted_layer(agol_profile_name, item_id)
         new_layer = item.layers[0]
@@ -188,8 +179,7 @@ def download_files(path, gdb_name, layer_name, item_id):
     except Exception as e:
         print(f"An error occurred: {e}")
 
-    # Then copy these layers to the existing permanent repository
-    try:
+    try:    # Copy these layers to the existing permanent repository
         # Make sure that the gdb exists. Create it if not
         if not arcpy.Exists(existing_gdb_path):
             print(f"'{existing_gdb_path}' does not exist. Creating it...")
@@ -221,36 +211,30 @@ def get_locator_field_mapping(layer):
     elif re.search(pattern=rcl_re_pattern, string=layer, flags=re.IGNORECASE):
         field_mapping = rcl_field_mapping
         field_mapping_role = 'StreetAddress'
-
     else:
         print(f"Could not match {layer} to any of the recognized regex keywords in: "
               f"{ssap_re_pattern}, {rcl_re_pattern}. "
               f"Add appropriate values to the '<layer name>_field_mapping' dict set at the beginning of the script")
         return None, None
-
     return field_mapping, field_mapping_role
 
 
 def get_local_locator(path, locname):
-    """Find and fetch local locator"""
+    """Find and fetch local locator files (.loc and .loz)"""
 
-    # Ensure the locator names include the correct file extensions
-    loc = locname if locname.endswith('.loc') else locname + '.loc'
-    loz = locname + '.loz' if not locname.endswith('.loz') else locname
+    # Append extensions if not already present
+    loc = locname if locname.endswith('.loc') else f"{locname}.loc"
+    loz = locname if locname.endswith('.loz') else f"{locname}.loz"
 
-    # Initialize full paths
+    # Walk through the directory and search for both files
     loc_full_path, loz_full_path = None, None
-
-    # Search the directory for matching locators
-    for root, dirs, files in os.walk(path):
+    for root, _, files in os.walk(path):
         if loc in files:
             loc_full_path = os.path.join(root, loc)
         if loz in files:
             loz_full_path = os.path.join(root, loz)
-
-        # If both files are found, return immediately
         if loc_full_path and loz_full_path:
-            return loc_full_path, loz_full_path
+            break  # Exit early if both files are found
 
     return loc_full_path, loz_full_path
 
@@ -292,14 +276,10 @@ def create_individual_loc(layer, locname):
                 language_code="ENG",
                 precision_type="GLOBAL_HIGH")
             print(f"{loc} created successfully.")
-
-        # Assume that the locator already exists
-        else:
-            # Attempt to rebuild existing locator
-            try:
+        else:   # Assume that the locator already exists
+            try:    # Attempt to rebuild existing locator
                 arcpy.geocoding.RebuildAddressLocator(loc)
                 print(f"{loc} rebuilt successfully.")
-
             except Exception as exc:
                 if ask_yes_no(f"Could not rebuild {loc}. Delete it and create a new one now?") is True:
                     print("Note: The locator being open in a Pro project would cause a lock & return this error.")
@@ -318,7 +298,6 @@ def create_individual_loc(layer, locname):
                 else:
                     print(f"Could not rebuild {loc}. {exc}")
                     exit()
-
     except arcpy.ExecuteError:
         print(f"ArcPy error: {arcpy.GetMessages(2)}")
 
@@ -388,8 +367,7 @@ def publish_locator(profile, locname, loc_type, desc, batchsize, sharing, hosted
     sddraft_path = os.path.join(downloads_dir, locname + ".sddraft")
     sd_path = os.path.join(downloads_dir, locname + ".sd")
 
-    try:
-        # Fetch locator data
+    try:    # Fetch locator data
         if loc_type == 'Composite':
             locdata = create_composite_loc(
                 name='Composite_CallRouting',
@@ -409,25 +387,20 @@ def publish_locator(profile, locname, loc_type, desc, batchsize, sharing, hosted
             folder_name=hosted_folder, summary=desc, max_result_size=5, max_batch_size=batchsize,
             suggested_batch_size=batchsize, overwrite_existing_service=True)
 
-        # Step 2: Stage the service definition
+        # Step 2: Stage and upload the service definition
         arcpy.server.StageService(sddraft_path, sd_path)
-
-        # Step 3: Upload the service definition
         arcpy.UploadServiceDefinition_server(sd_path, server_url)
-
     except Exception as exc:
         arcpy.AddError(f"An error occurred: {exc}")
         return None
 
-    finally:
-        # Clean up temporary files
+    finally:    # Step 3: Clean up temporary files
         if os.path.exists(sddraft_path):
             os.remove(sddraft_path)
         if os.path.exists(sd_path):
             os.remove(sd_path)
 
-    try:
-        # Step 4: Share the item
+    try:    # Step 4: Share the item
         gis = GIS(profile=profile)
         search_result = gis.content.search(f"title:{locname}", item_type='Geocode Service', max_items=2)
 
@@ -435,12 +408,12 @@ def publish_locator(profile, locname, loc_type, desc, batchsize, sharing, hosted
             raise ValueError(f"Locator '{locname}' not found. Please check portal connection and permissions.")
         elif len(search_result) > 1:
             raise ValueError(f"Multiple services with the name '{locname}' found. Ensure unique naming.")
-
         item = search_result[0]
+
+        # Step 5: Move item to folder and set sharing
         item.move(hosted_folder)
         item.sharing.sharing_level = sharing
         print(f"Locator '{locname}' published and shared successfully.")
-
     except Exception as exc:
         print(f"An error occurred in sharing: {exc}")
         return None
@@ -526,7 +499,6 @@ def publish_vtpk(itemid, vtpk_version, sharing, description):
     vtpk_service_item = vtpk_item.publish()
 
     search_results = gis.content.search(query=f"id:{itemid}", max_items=1)
-    print(search_results)
     if len(search_results) > 0:
         try:
             # Replace existing item in portal. Old version is archived. Set Sharing to Public
@@ -537,7 +509,7 @@ def publish_vtpk(itemid, vtpk_version, sharing, description):
             print(f"Error publishing vector tile package: {exc}")
     else:
         vtpk_service_item.sharing.sharing_level = sharing
-        print(f"ItemID: '{itemid}' not found. Leaving new item (ItemID: '{vtpk_service_item.id}') as is")
+        print(f"ItemID '{itemid}' not found. Leaving new item as is")
         print("WARNING: Applications that depend on static ItemIDs may break")
 
 
@@ -579,59 +551,54 @@ def portal_file_cleanup(re_pattern, layer_type, folder):
 
         # Then move the item to the folder
         items_to_keep.move(folder)    # Needs name in string format or the id
-        print(f"Moved '{items_to_keep.title}' to folder: '{folder}'")
+        print(f"Moved '{items_to_keep.title}' ({layer_type}) to folder: '{folder}'")
     except Exception as e:
         print(f"Error moving item {items_to_keep.title} to folder '{folder}': {e}")
 
 
-# NEXT UP: Create quick function to move items to folder.
-# Read "Using folders to organize your content here:
-# https://developers.arcgis.com/python/latest/guide/accessing-and-creating-content/
+# Step 1: Verify that both the ArcGIS Online and Portal profiles exist and can validate correctly
+print("Step 1: Verifying existence of arcgis profiles and validating connectivity...")
+check_and_validate_profile(agol_profile_name)
+check_and_validate_profile(portal_profile_name)
+print(" ")  # Printing space for legibility of returned text
 
 
-# # Step 1: Verify that both the ArcGIS Online and Portal profiles exist and can validate correctly
-# print("Step 1: Verifying existence of arcgis profiles and validating connectivity...")
-# check_and_validate_profile(agol_profile_name)
-# check_and_validate_profile(portal_profile_name)
-# print(" ")  # Printing space for legibility of returned text
+# Step 2: Download a copy of hosted layers that are needed for the locators
+print("Step 2: Downloading a copy of hosted layers that are needed for the locators...")
+download_files(path=local_gdb_dir, gdb_name=local_gdb_name, layer_name=ssap_name,
+               item_id='ab59956e886f403e8f427c2d675af4c3')
+download_files(path=local_gdb_dir, gdb_name=local_gdb_name, layer_name=rcl_name,
+               item_id='075860be1be94e8785afd6da1b75944e')
+print(" ")  # Printing space for legibility of returned text
 
 
-# # Step 2: Download a copy of hosted layers that are needed for the locators
-# print("Step 2: Downloading a copy of hosted layers that are needed for the locators...")
-# download_files(path=local_gdb_dir, gdb_name=local_gdb_name, layer_name=ssap_name,
-#                item_id='ab59956e886f403e8f427c2d675af4c3')
-# download_files(path=local_gdb_dir, gdb_name=local_gdb_name, layer_name=rcl_name,
-#                item_id='075860be1be94e8785afd6da1b75944e')
-# print(" ")  # Printing space for legibility of returned text
+# Step 3: Search for and find all relevant locators both in the local file system and the hosting server
+print("Step 3: Create or rebuild locators...")
 
+'''Locator to rebuild: PointAddress_CallRouting.loc'''  # No Need to publish this. Composite published instead
+create_individual_loc(layer='RoadCenterlines', locname='PointAddress_CallRouting')
 
-# # Step 3: Search for and find all relevant locators both in the local file system and the hosting server
-# print("Step 3: Create or rebuild locators...")
-#
-# '''Locator to rebuild: PointAddress_CallRouting.loc'''  # No Need to publish this. Composite published instead
-# create_individual_loc(layer='RoadCenterlines', locname='PointAddress_CallRouting')
-#
-# '''Locator to rebuild: StreetAddress_CallRouting.loc'''  # No Need to publish this. Composite published instead
-# create_individual_loc(layer='AddressPoints', locname='StreetAddress_CallRouting')
-#
-# '''Locator to rebuild: Composite_CallRouting.loc'''  # No need to rebuild composites
-# publish_locator(profile=portal_profile_name, locname='Composite_CallRouting', loc_type='Composite',
-#                 desc='Composite locator for use in call routing/call plotting applications. '
-#                      'Composed of individual point and street address locators',
-#                 batchsize=1000, sharing='ORG',
-#                 hosted_folder='Locators')
-#
-# '''Locator to rebuild: StreetAddress_Standalone'''
-# create_individual_loc(layer='RoadCenterlines', locname='StreetAddress_Standalone')
-# publish_locator(profile=portal_profile_name, locname='StreetAddress_Standalone', loc_type='Individual',
-#                 desc='Streets-only locator for use in batch geocoding', batchsize=5000, sharing='ORG',
-#                 hosted_folder='Locators')
-#
-# '''Locator to rebuild: PointAddress_Standalone'''
-# create_individual_loc(layer='AddressPoints', locname='PointAddress_Standalone')
-# publish_locator(profile=portal_profile_name, locname='PointAddress_Standalone', loc_type='Individual',
-#                 desc='Address-only locator for use in batch geocoding', batchsize=5000, sharing='ORG',
-#                 hosted_folder='Locators')
+'''Locator to rebuild: StreetAddress_CallRouting.loc'''  # No Need to publish this. Composite published instead
+create_individual_loc(layer='AddressPoints', locname='StreetAddress_CallRouting')
+
+'''Locator to rebuild: Composite_CallRouting.loc'''  # No need to rebuild composites
+publish_locator(profile=portal_profile_name, locname='Composite_CallRouting', loc_type='Composite',
+                desc='Composite locator for use in call routing/call plotting applications. '
+                     'Composed of individual point and street address locators',
+                batchsize=1000, sharing='ORG',
+                hosted_folder='Locators')
+
+'''Locator to rebuild: StreetAddress_Standalone'''
+create_individual_loc(layer='RoadCenterlines', locname='StreetAddress_Standalone')
+publish_locator(profile=portal_profile_name, locname='StreetAddress_Standalone', loc_type='Individual',
+                desc='Streets-only locator for use in batch geocoding', batchsize=5000, sharing='ORG',
+                hosted_folder='Locators')
+
+'''Locator to rebuild: PointAddress_Standalone'''
+create_individual_loc(layer='AddressPoints', locname='PointAddress_Standalone')
+publish_locator(profile=portal_profile_name, locname='PointAddress_Standalone', loc_type='Individual',
+                desc='Address-only locator for use in batch geocoding', batchsize=5000, sharing='ORG',
+                hosted_folder='Locators')
 
 # Next up are:
 # POI_DistanceMarkers
@@ -644,14 +611,13 @@ def portal_file_cleanup(re_pattern, layer_type, folder):
 
 # Step 4: Rebuild and publish VTPK files
 print("Step 4: Rebuilding and publishing vector tile packages...")
-# create_vtpk(proj_path=r'\\10.10.30.59\gis\Radius', proj_name=f'Radius Dispatch Map.aprx', map_index=0)
-# cleanup_local_files(dirpath=r'\\10.10.30.59\gis\Radius\VectorTilePackage', filetype=r'.vtpk', pattern='Version1')
-# publish_vtpk(itemid='kjhghsdg98667hs', vtpk_version=1, sharing='EVERYONE',
-#              description='Vector tile package intended to be used WITHOUT imagery')
-
-# create_vtpk(proj_path=r'\\10.10.30.59\gis\Radius', proj_name=f'Radius Dispatch Map.aprx', map_index=1)
+create_vtpk(proj_path=r'\\10.10.30.59\gis\Radius', proj_name=f'Radius Dispatch Map.aprx', map_index=0)
+cleanup_local_files(dirpath=r'\\10.10.30.59\gis\Radius\VectorTilePackage', filetype=r'.vtpk', pattern='Version1')
+publish_vtpk(itemid='b19e4bb4281649b5b0dc36bf46710097', vtpk_version=1, sharing='EVERYONE',
+             description='Vector tile package intended to be used WITHOUT imagery')
+create_vtpk(proj_path=r'\\10.10.30.59\gis\Radius', proj_name=f'Radius Dispatch Map.aprx', map_index=1)
 cleanup_local_files(dirpath=r'\\10.10.30.59\gis\Radius\VectorTilePackage', filetype=r'.vtpk', pattern='Version2')
-publish_vtpk(itemid='ae7323f084cc4f768da6fc3c256eda61', vtpk_version=2, sharing='EVERYONE',
+publish_vtpk(itemid='a610cf7eda42405399bdfb1bb20fc241', vtpk_version=2, sharing='EVERYONE',
              description='Vector tile package intended to be used WITH imagery')
 print(" ")  # Printing space for legibility of returned text
 
@@ -659,9 +625,11 @@ print(" ")  # Printing space for legibility of returned text
 # Step 5: Clean up old files locally and in Portal
 print("Step 5: Cleaning up old files locally and in portal...")
 # IMPORTANT. Be sure to test ReGex prior to changing re_pattern
-# portal_file_cleanup(re_pattern=r"Version1_\d{14}", layer_type="Vector Tile Package", folder='Vector Tile Packages')
-# portal_file_cleanup(re_pattern=r"Version1_\d{14}", layer_type="Vector Tile Layer", folder='Vector Tile Packages')
+portal_file_cleanup(re_pattern=r"Version1_\d{14}", layer_type="Vector Tile Package", folder='Vector Tile Packages')
+portal_file_cleanup(re_pattern=r"Version1_\d{14}_\d{4}_\d{2}_\d{2}_\d{2}_\d{2}",
+                    layer_type="Vector Tile Layer", folder='Vector Tile Packages')
 portal_file_cleanup(re_pattern=r"Version2_\d{14}", layer_type="Vector Tile Package", folder='Vector Tile Packages')
-portal_file_cleanup(re_pattern=r"Version2_\d{14}", layer_type="Vector Tile Layer", folder='Vector Tile Packages')
+portal_file_cleanup(re_pattern=r"Version2_\d{14}_\d{4}_\d{2}_\d{2}_\d{2}_\d{2}",
+                    layer_type="Vector Tile Layer", folder='Vector Tile Packages')
 print("Done cleaning up old files")
 print(" ")  # Printing space for legibility of returned text
