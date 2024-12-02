@@ -1,6 +1,6 @@
 # Script that checks for the existence of locators and creates them if necessary. It rebuilds them as well.
 # By Bruno Blanco for Shelby County TN Emergency Communications District
-
+# Version 1.0.0 released to production on Nov 25th, 2024.
 
 import re
 from arcgis.gis import GIS
@@ -11,15 +11,15 @@ import logging
 import time
 
 # Critical parameters. Always make sure that they are correct
+locator_folder = r"\\10.10.30.59\gis\Locators"  # Local directory where locators are saved
+local_gdb_dir = r"\\10.10.30.59\gis\Locators\Data"  # Local directory where data for locators is saved
+ags_conn = 'C:\\GIS\\Automation\\Radius\\RadiusUpdates\\arcgis_server_connection.ags'
+
+# Critical default parameters. Should always work, but can be changed as needed
 agol_url = 'https://scecd.maps.arcgis.com'
 portal_url = 'https://arcgis.shelbycounty911.org/portal'
 agol_profile_name = 'agol'
 portal_profile_name = 'portal'
-locator_folder = r"\\10.10.30.59\gis\Locators"  # Local directory where locators are saved
-local_gdb_dir = r"\\10.10.30.59\gis\Locators\Data"  # Local directory where data for locators is saved
-ags_conn = "C:\\GIS\\Automation\\Radius\\Radius Updates\\arcgis_server_connection.ags"
-
-# Critical default parameters. Should always work, but can be changed as needed
 rcl_re_values = ['rcl', 'road', 'centerline']
 ssap_re_values = ['ssap', 'address', 'structure']
 ssap_field_mapping = ['PointAddress.HOUSE_NUMBER AddressPoints.STNUM',
@@ -235,7 +235,7 @@ def get_local_locator(path, locname):
             loz_full_path = os.path.join(root, loz)
         if loc_full_path and loz_full_path:
             break  # Exit early if both files are found
-
+    # Return both paths
     return loc_full_path, loz_full_path
 
 
@@ -306,7 +306,7 @@ def create_composite_loc(name, loc_type, loc1, loc1_role, loc2, loc2_role):
     """Create composite locators"""
 
     # Set field mapping for expected scenarios. Some degree of hardcoding is unfortunately necessary here
-    PointStreetComposite = [f'Address "Address or Place" true true false 100 Text 0 0,First,#,'
+    point_street_composite = [f'Address "Address or Place" true true false 100 Text 0 0,First,#,'
                             f'{loc1},Address,0,99,{loc2},Address,0,99;'
                             f'Address2 "Address2" true true false 100 Text 0 0,First,#,'
                             f'{loc1},Address2,0,99,{loc2},Address2,0,99;'
@@ -326,7 +326,7 @@ def create_composite_loc(name, loc_type, loc1, loc1_role, loc2, loc2_role):
                             f'{loc1},PostalExt,0,19,{loc2},PostalExt,0,19;'
                             f'CountryCode "Country" true true false 5 Text 0 0,First,#,'
                             f'{loc1},CountryCode,0,99,{loc2},CountryCode,0,99']
-    PoiComposite = ['pending']
+    poi_composite = ['pending']
 
     # Check whether the locator already exists in the default locator folder. Create it if not
     composite_loc_path = os.path.join(locator_folder, f"{name}.loc")
@@ -336,9 +336,9 @@ def create_composite_loc(name, loc_type, loc1, loc1_role, loc2, loc2_role):
     else:
         # Determine field mapping based on locator type
         if loc_type == "PointStreetComposite":
-            field_mapping = "; ".join(PointStreetComposite)  # Necessary because Esri requires this as single string
+            field_mapping = "; ".join(point_street_composite)  # Necessary because Esri requires this as single string
         elif loc_type == "PoiComposite":
-            field_mapping = "; ".join(PoiComposite)  # Necessary because Esri requires this as a single string
+            field_mapping = "; ".join(poi_composite)  # Necessary because Esri requires this as a single string
         else:
             print(f"Expecting 'PointStreetComposite' or 'PoiComposite', but {loc_type} was passed instead. "
                   f"Note: These values are used to determine which kind of composite to create")
@@ -360,38 +360,25 @@ def create_composite_loc(name, loc_type, loc1, loc1_role, loc2, loc2_role):
             return None
 
 
-def publish_locator(profile, locname, loc_type, desc, batchsize, sharing, hosted_folder):
+def publish_locator(profile, locname, locdata, desc, batchsize, sharing, hosted_folder):
     """Publish individual or composite locators."""
 
-    # Define paths
+    # Define paths and connect to portal
     sddraft_path = os.path.join(downloads_dir, locname + ".sddraft")
     sd_path = os.path.join(downloads_dir, locname + ".sd")
+    gis = GIS(profile=profile)
 
-    try:    # Fetch locator data
-        if loc_type == 'Composite':
-            locdata = create_composite_loc(
-                name='Composite_CallRouting',
-                loc_type='PointStreetComposite',
-                loc1=r'\\10.10.30.59\gis\Locators\PointAddress_CallRouting.loc',
-                loc1_role="PointAddress",
-                loc2=r'\\10.10.30.59\gis\Locators\StreetAddress_CallRouting.loc',
-                loc2_role="StreetAddress")
-        elif loc_type == 'Individual':
-            locdata, _ = get_local_locator(path=locator_folder, locname=locname)
-        else:
-            raise ValueError(f"Invalid loc_type '{loc_type}'. Expecting 'Composite' or 'Individual'.")
-
+    try:    # Attempt to publish locator
         # Step 1: Create a definition draft
         arcpy.CreateGeocodeSDDraft(
-            loc_path=locdata, out_sddraft=sddraft_path, service_name=locname, connection_file_path=ags_conn,
-            folder_name=hosted_folder, summary=desc, max_result_size=5, max_batch_size=batchsize,
-            suggested_batch_size=batchsize, overwrite_existing_service=True)
-
+            loc_path=locdata, out_sddraft=sddraft_path, service_name=locname, server_type='FROM_CONNECTION_FILE',
+            connection_file_path=ags_conn, folder_name=hosted_folder, summary=desc, max_result_size=5,
+            max_batch_size=batchsize, suggested_batch_size=batchsize, overwrite_existing_service=True)
         # Step 2: Stage and upload the service definition
         arcpy.server.StageService(sddraft_path, sd_path)
-        arcpy.UploadServiceDefinition_server(sd_path, server_url)
+        arcpy.UploadServiceDefinition_server(in_sd_file=sd_path, in_server=server_url)
     except Exception as exc:
-        arcpy.AddError(f"An error occurred: {exc}")
+        arcpy.AddError(f"An error occurred while trying to upload service definition. {exc}")
         return None
 
     finally:    # Step 3: Clean up temporary files
@@ -401,7 +388,6 @@ def publish_locator(profile, locname, loc_type, desc, batchsize, sharing, hosted
             os.remove(sd_path)
 
     try:    # Step 4: Share the item
-        gis = GIS(profile=profile)
         search_result = gis.content.search(f"title:{locname}", item_type='Geocode Service', max_items=2)
 
         if not search_result:
@@ -556,49 +542,53 @@ def portal_file_cleanup(re_pattern, layer_type, folder):
         print(f"Error moving item {items_to_keep.title} to folder '{folder}': {e}")
 
 
-# Step 1: Verify that both the ArcGIS Online and Portal profiles exist and can validate correctly
-print("Step 1: Verifying existence of arcgis profiles and validating connectivity...")
-check_and_validate_profile(agol_profile_name)
-check_and_validate_profile(portal_profile_name)
-print(" ")  # Printing space for legibility of returned text
-
-
-# Step 2: Download a copy of hosted layers that are needed for the locators
-print("Step 2: Downloading a copy of hosted layers that are needed for the locators...")
-download_files(path=local_gdb_dir, gdb_name=local_gdb_name, layer_name=ssap_name,
-               item_id='ab59956e886f403e8f427c2d675af4c3')
-download_files(path=local_gdb_dir, gdb_name=local_gdb_name, layer_name=rcl_name,
-               item_id='075860be1be94e8785afd6da1b75944e')
-print(" ")  # Printing space for legibility of returned text
+# # Step 1: Verify that both the ArcGIS Online and Portal profiles exist and can validate correctly
+# print("Step 1: Verifying existence of arcgis profiles and validating connectivity...")
+# check_and_validate_profile(agol_profile_name)
+# check_and_validate_profile(portal_profile_name)
+# print(" ")  # Printing space for legibility of returned text
+#
+#
+# # Step 2: Download a copy of hosted layers that are needed for the locators
+# print("Step 2: Downloading a copy of hosted layers that are needed for the locators...")
+# download_files(path=local_gdb_dir, gdb_name=local_gdb_name, layer_name=ssap_name,
+#                item_id='ab59956e886f403e8f427c2d675af4c3')
+# download_files(path=local_gdb_dir, gdb_name=local_gdb_name, layer_name=rcl_name,
+#                item_id='075860be1be94e8785afd6da1b75944e')
+# print(" ")  # Printing space for legibility of returned text
 
 
 # Step 3: Search for and find all relevant locators both in the local file system and the hosting server
 print("Step 3: Create or rebuild locators...")
 
-'''Locator to rebuild: PointAddress_CallRouting.loc'''  # No Need to publish this. Composite published instead
-create_individual_loc(layer='RoadCenterlines', locname='PointAddress_CallRouting')
+# '''Locators to rebuild: PointAddress_CallRouting.loc and StreetAddress_CallRouting.loc'''  # No Need to publish
+# create_individual_loc(layer='RoadCenterlines', locname='PointAddress_CallRouting')
+# create_individual_loc(layer='AddressPoints', locname='StreetAddress_CallRouting')
 
-'''Locator to rebuild: StreetAddress_CallRouting.loc'''  # No Need to publish this. Composite published instead
-create_individual_loc(layer='AddressPoints', locname='StreetAddress_CallRouting')
-
-'''Locator to rebuild: Composite_CallRouting.loc'''  # No need to rebuild composites
-publish_locator(profile=portal_profile_name, locname='Composite_CallRouting', loc_type='Composite',
+'''Locator to publish: Composite_CallRouting.loc. Create if needed'''  # No need to rebuild composites
+create_composite_loc(name='Composite_CallRouting', loc_type='PointStreetComposite',
+                     loc1=r'\\10.10.30.59\gis\Locators\PointAddress_CallRouting.loc', loc1_role="PointAddress",
+                     loc2=r'\\10.10.30.59\gis\Locators\StreetAddress_CallRouting.loc', loc2_role="StreetAddress")
+publish_locator(profile=portal_profile_name, locname='Composite_CallRouting',
+                locdata=r'\\10.10.30.59\gis\Locators\Composite_CallRouting.loc',
                 desc='Composite locator for use in call routing/call plotting applications. '
                      'Composed of individual point and street address locators',
                 batchsize=1000, sharing='ORG',
                 hosted_folder='Locators')
 
-'''Locator to rebuild: StreetAddress_Standalone'''
-create_individual_loc(layer='RoadCenterlines', locname='StreetAddress_Standalone')
-publish_locator(profile=portal_profile_name, locname='StreetAddress_Standalone', loc_type='Individual',
-                desc='Streets-only locator for use in batch geocoding', batchsize=5000, sharing='ORG',
-                hosted_folder='Locators')
-
-'''Locator to rebuild: PointAddress_Standalone'''
-create_individual_loc(layer='AddressPoints', locname='PointAddress_Standalone')
-publish_locator(profile=portal_profile_name, locname='PointAddress_Standalone', loc_type='Individual',
-                desc='Address-only locator for use in batch geocoding', batchsize=5000, sharing='ORG',
-                hosted_folder='Locators')
+# '''Locator to rebuild: StreetAddress_Standalone'''
+# create_individual_loc(layer='RoadCenterlines', locname='StreetAddress_Standalone')
+# publish_locator(profile=portal_profile_name, locname='StreetAddress_Standalone',
+#                 locdata=r'\\10.10.30.59\gis\Locators\StreetAddress_Standalone.loc',
+#                 desc='Streets-only locator for use in batch geocoding', batchsize=5000, sharing='ORG',
+#                 hosted_folder='Locators')
+#
+# '''Locator to rebuild: PointAddress_Standalone'''
+# create_individual_loc(layer='AddressPoints', locname='PointAddress_Standalone')
+# publish_locator(profile=portal_profile_name, locname='PointAddress_Standalone',
+#                 locdata=r'\\10.10.30.59\gis\Locators\PointAddress_Standalone.loc',
+#                 desc='Address-only locator for use in batch geocoding', batchsize=5000, sharing='ORG',
+#                 hosted_folder='Locators')
 
 # Next up are:
 # POI_DistanceMarkers
@@ -609,27 +599,27 @@ publish_locator(profile=portal_profile_name, locname='PointAddress_Standalone', 
 # print(" ")  # Printing space for legibility of returned text
 
 
-# Step 4: Rebuild and publish VTPK files
-print("Step 4: Rebuilding and publishing vector tile packages...")
-create_vtpk(proj_path=r'\\10.10.30.59\gis\Radius', proj_name=f'Radius Dispatch Map.aprx', map_index=0)
-cleanup_local_files(dirpath=r'\\10.10.30.59\gis\Radius\VectorTilePackage', filetype=r'.vtpk', pattern='Version1')
-publish_vtpk(itemid='b19e4bb4281649b5b0dc36bf46710097', vtpk_version=1, sharing='EVERYONE',
-             description='Vector tile package intended to be used WITHOUT imagery')
-create_vtpk(proj_path=r'\\10.10.30.59\gis\Radius', proj_name=f'Radius Dispatch Map.aprx', map_index=1)
-cleanup_local_files(dirpath=r'\\10.10.30.59\gis\Radius\VectorTilePackage', filetype=r'.vtpk', pattern='Version2')
-publish_vtpk(itemid='a610cf7eda42405399bdfb1bb20fc241', vtpk_version=2, sharing='EVERYONE',
-             description='Vector tile package intended to be used WITH imagery')
-print(" ")  # Printing space for legibility of returned text
-
-
-# Step 5: Clean up old files locally and in Portal
-print("Step 5: Cleaning up old files locally and in portal...")
-# IMPORTANT. Be sure to test ReGex prior to changing re_pattern
-portal_file_cleanup(re_pattern=r"Version1_\d{14}", layer_type="Vector Tile Package", folder='Vector Tile Packages')
-portal_file_cleanup(re_pattern=r"Version1_\d{14}_\d{4}_\d{2}_\d{2}_\d{2}_\d{2}",
-                    layer_type="Vector Tile Layer", folder='Vector Tile Packages')
-portal_file_cleanup(re_pattern=r"Version2_\d{14}", layer_type="Vector Tile Package", folder='Vector Tile Packages')
-portal_file_cleanup(re_pattern=r"Version2_\d{14}_\d{4}_\d{2}_\d{2}_\d{2}_\d{2}",
-                    layer_type="Vector Tile Layer", folder='Vector Tile Packages')
-print("Done cleaning up old files")
-print(" ")  # Printing space for legibility of returned text
+# # Step 4: Rebuild and publish VTPK files
+# print("Step 4: Rebuilding and publishing vector tile packages...")
+# create_vtpk(proj_path=r'\\10.10.30.59\gis\Radius', proj_name=f'Radius Dispatch Map.aprx', map_index=0)
+# cleanup_local_files(dirpath=r'\\10.10.30.59\gis\Radius\VectorTilePackage', filetype=r'.vtpk', pattern='Version1')
+# publish_vtpk(itemid='b19e4bb4281649b5b0dc36bf46710097', vtpk_version=1, sharing='EVERYONE',
+#              description='Vector tile package intended to be used WITHOUT imagery')
+# create_vtpk(proj_path=r'\\10.10.30.59\gis\Radius', proj_name=f'Radius Dispatch Map.aprx', map_index=1)
+# cleanup_local_files(dirpath=r'\\10.10.30.59\gis\Radius\VectorTilePackage', filetype=r'.vtpk', pattern='Version2')
+# publish_vtpk(itemid='a610cf7eda42405399bdfb1bb20fc241', vtpk_version=2, sharing='EVERYONE',
+#              description='Vector tile package intended to be used WITH imagery')
+# print(" ")  # Printing space for legibility of returned text
+#
+#
+# # Step 5: Clean up old files locally and in Portal
+# print("Step 5: Cleaning up old files locally and in portal...")
+# # IMPORTANT. Be sure to test ReGex prior to changing re_pattern
+# portal_file_cleanup(re_pattern=r"Version1_\d{14}", layer_type="Vector Tile Package", folder='Vector Tile Packages')
+# portal_file_cleanup(re_pattern=r"Version1_\d{14}_\d{4}_\d{2}_\d{2}_\d{2}_\d{2}",
+#                     layer_type="Vector Tile Layer", folder='Vector Tile Packages')
+# portal_file_cleanup(re_pattern=r"Version2_\d{14}", layer_type="Vector Tile Package", folder='Vector Tile Packages')
+# portal_file_cleanup(re_pattern=r"Version2_\d{14}_\d{4}_\d{2}_\d{2}_\d{2}_\d{2}",
+#                     layer_type="Vector Tile Layer", folder='Vector Tile Packages')
+# print("Done cleaning up old files")
+# print(" ")  # Printing space for legibility of returned text
