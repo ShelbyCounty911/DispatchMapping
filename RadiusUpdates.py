@@ -4,6 +4,7 @@
 
 import re
 from arcgis.gis import GIS
+from arcgis.gis import SharingLevel
 import os
 import arcpy
 import datetime
@@ -89,7 +90,6 @@ def ask_yes_no(question):
 
 def cleanup_local_files(dirpath, filetype, pattern):
     """Clean up local files in a given directory"""
-
     # List all files that match the file type in the given dir and filter the ones that match the re pattern
     re_pattern = re.compile(pattern)  # Define a RegEx pattern
     files = [file for file in os.listdir(dirpath) if file.endswith(filetype)]
@@ -112,7 +112,6 @@ def cleanup_local_files(dirpath, filetype, pattern):
 
 def check_and_validate_profile(profile):
     """Check if an ArcGIS Online or Portal profile exists and is valid. Creates it if necessary."""
-
     # Determine profile type and validate connection
     if re.search(pattern=r'agol|portal', string=profile, flags=re.IGNORECASE):
         # Attempt to load and validate the profile
@@ -153,7 +152,6 @@ def check_hosted_layer(profile, item_id):
 
 def download_files(path, gdb_name, layer_name, item_id):
     """Verify that the local gdb and layers exist. Create if not. Then copy"""
-
     # Set the gdb locations and layer names
     new_gdb_path = os.path.join(downloads_dir, gdb_name)  # Temp gdb for downloads. Deleted at the end
     new_fc = f"{new_gdb_path}\\{layer_name}"
@@ -199,7 +197,6 @@ def download_files(path, gdb_name, layer_name, item_id):
 
 def get_locator_field_mapping(layer):
     """Fetch field mapping and roles for locator creation"""
-
     # Take incoming lists and convert them to a RegEx "or" pattern
     ssap_re_pattern = r'(' + '|'.join(ssap_re_values) + r')'
     rcl_re_pattern = r'(' + '|'.join(rcl_re_values) + r')'
@@ -221,7 +218,6 @@ def get_locator_field_mapping(layer):
 
 def get_local_locator(path, locname):
     """Find and fetch local locator files (.loc and .loz)"""
-
     # Append extensions if not already present
     loc = locname if locname.endswith('.loc') else f"{locname}.loc"
     loz = locname if locname.endswith('.loz') else f"{locname}.loz"
@@ -241,7 +237,6 @@ def get_local_locator(path, locname):
 
 def create_individual_loc(layer, locname):
     """Create or rebuild a local locator"""
-
     # Set local locator location and data. Fetch from other functions as necessary
     loc_data = os.path.join(local_gdb_dir, local_gdb_name, layer)
     loc, _ = get_local_locator(path=locator_folder, locname=locname)  # retrieving this way to avoid issues with Nones
@@ -304,7 +299,6 @@ def create_individual_loc(layer, locname):
 
 def create_composite_loc(name, loc_type, loc1, loc1_role, loc2, loc2_role):
     """Create composite locators"""
-
     # Set field mapping for expected scenarios. Some degree of hardcoding is unfortunately necessary here
     point_street_composite = [f'Address "Address or Place" true true false 100 Text 0 0,First,#,'
                             f'{loc1},Address,0,99,{loc2},Address,0,99;'
@@ -362,7 +356,6 @@ def create_composite_loc(name, loc_type, loc1, loc1_role, loc2, loc2_role):
 
 def publish_locator(profile, locname, locdata, desc, batchsize, sharing, hosted_folder):
     """Publish individual or composite locators."""
-
     # Define paths and connect to portal
     sddraft_path = os.path.join(downloads_dir, locname + ".sddraft")
     sd_path = os.path.join(downloads_dir, locname + ".sd")
@@ -407,7 +400,6 @@ def publish_locator(profile, locname, locdata, desc, batchsize, sharing, hosted_
 
 def create_vtpk(proj_path, proj_name, map_index):
     """Recreate vector tile packages and publish them"""
-
     # Set up static params
     date_time = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
     aprx_path = os.path.join(proj_path, proj_name)
@@ -423,18 +415,15 @@ def create_vtpk(proj_path, proj_name, map_index):
     arcpy.env.overwriteOutput = True
 
     try:  # Create or update tile index
-        start_time = time.time()  # Start timing
         if not os.path.exists(tile_index):
             arcpy.CreateFileGDB_management(out_folder_path=vtpk_folder, out_name='VTPK_Data.gdb')
-        arcpy.CreateVectorTileIndex_management(in_map=proj_map, out_featureclass=tile_index)
-        end_time = time.time()  # End timing
-        # logging.info("Tile index created. Time lapsed: %.2f seconds", end_time - start_time)
+        arcpy.CreateVectorTileIndex_management(in_map=proj_map, service_type="ONLINE",
+                                               out_featureclass=tile_index)
     except arcpy.ExecuteError:
         logging.error("Error in creating vector tile index: %s", arcpy.GetMessages(2))
         return None
 
     try:  # Create new vtpk
-        start_time = time.time()  # Start timing
         arcpy.CreateVectorTilePackage_management(
             in_map=proj_map,
             output_file=new_vtpk,
@@ -444,18 +433,14 @@ def create_vtpk(proj_path, proj_name, map_index):
             index_polygons=tile_index,
             summary=f"Shelby County 9-1-1 Vector Tile Package (Version{map_index + 1})",
             tags='Radius')
-        end_time = time.time()  # End timing
-        # logging.info("Vector tile package '%s' successfully saved to %s. Time lapsed: %.2f seconds",
-        #              new_vtpk, vtpk_folder, end_time - start_time)
     except arcpy.ExecuteError:
         logging.error("Error creating vector tile package: %s", arcpy.GetMessages(2))
         return None
     return new_vtpk
 
 
-def publish_vtpk(itemid, vtpk_version, sharing, description):
+def publish_vtpk(itemid, vtpk_version, description):
     """Publish vector tile packages and replace existing hosted tile layers to preserve ItemIDs"""
-
     # Connect to portal using a saved profile and set static params
     prof = 'portal'  # Could be made an argument if needed
     gis = GIS(profile=prof)
@@ -480,28 +465,39 @@ def publish_vtpk(itemid, vtpk_version, sharing, description):
         "tags": 'Radius',
         "type": 'Vector Tile Package',
         "description": description,
-        "access": 'public'}
-    vtpk_item = gis.content.add(item_properties=item_properties, data=vtpk_path)
-    vtpk_service_item = vtpk_item.publish()
+        "override": True}
 
-    search_results = gis.content.search(query=f"id:{itemid}", max_items=1)
-    if len(search_results) > 0:
-        try:
-            # Replace existing item in portal. Old version is archived. Set Sharing to Public
-            gis.content.replace_service(itemid, vtpk_service_item.id)
-            vtpk_item.sharing.sharing_level = sharing
-            print(f"Successfully published 'RadiusBasemap_Version{vtpk_version}_{date_time}'")
-        except Exception as exc:
-            print(f"Error publishing vector tile package: {exc}")
-    else:
-        vtpk_service_item.sharing.sharing_level = sharing
-        print(f"ItemID '{itemid}' not found. Leaving new item as is")
-        print("WARNING: Applications that depend on static ItemIDs may break")
+    # Create folder if it doesn't already exist
+    folder_name = "Vector Tile Packages"
+    existing_folder = gis.content.folders.get(folder_name)
+    folder = gis.content.folder.create(folder_name) if existing_folder is None else existing_folder
+
+    # Upload vtpk to portal
+    vtpk_item = folder.add(item_properties, vtpk_path)
+
+    # Publish new item, replace existing, and share publicly
+    if vtpk_item:   # Ensure that the add operation completes before proceeding
+        # Using a Future object, make sure that it has been resolved:
+        vtpk_item = vtpk_item.result() if hasattr(vtpk_item, 'result') else vtpk_item
+        vtpk_service_item = vtpk_item.publish()
+        search_results = gis.content.search(query=f"id:{itemid}", max_items=1)
+        if len(search_results) > 0:
+            try:
+                # Replace existing item in portal. Old version is archived. Set Sharing to Public
+                gis.content.replace_service(itemid, vtpk_service_item.id)
+
+                vtpk_service_item.sharing.sharing_level = SharingLevel.EVERYONE
+                print(f"Successfully published 'RadiusBasemap_Version{vtpk_version}_{date_time}'")
+            except arcpy.ExecuteError:
+                print(f"Error publishing vector tile package: {arcpy.GetMessages(1)}")
+        else:
+            vtpk_item.sharing.sharing_level = SharingLevel.EVERYONE
+            print(f"ItemID '{itemid}' not found. Leaving new item as is")
+            print("WARNING: Applications that depend on static ItemIDs may break")
 
 
-def portal_file_cleanup(re_pattern, layer_type, folder):
+def portal_file_cleanup(re_pattern, layer_type, role):
     """Function specifically built to clean up old vector tile packages from Portal"""
-
     # Connect to portal and list all services based on layer type
     gis = GIS(profile='portal')     # Could be made into an argument if needing to use this function for AGOL
     results = gis.content.search(query="*", item_type=layer_type, max_items=100)
@@ -510,60 +506,46 @@ def portal_file_cleanup(re_pattern, layer_type, folder):
     pattern = re.compile(re_pattern, re.IGNORECASE)
     filtered_items = [item for item in results if pattern.search(item.title.strip())]
     sorted_items = sorted(filtered_items, key=lambda x: x.title, reverse=True)
-
     if not sorted_items:
         print("No matching items found.")
         return
 
-    # Split items into one to keep and the rest to delete
-    items_to_keep = sorted_items[0]
-    items_to_delete = sorted_items[1:]
-
-    # Delete older items
+    # Depending on the type of service, delete all or only older items
+    index = 1 if role in ['primary', 'Primary', 'PRIMARY'] else 0
+    items_to_delete = sorted_items[index:]
     for item in items_to_delete:
         try:
             item.delete()
-            print(f"Deleted old item(s): {item.title}")
+            print(f"Deleted old item: {item.title}")
         except Exception as e:
             print(f"Error deleting item {item.title}: {e}")
 
-    # Move the remaining item to the specified folder
-    try:
-        # Get folder or create if it does not exist
-        hosted_folder = gis.content.folders.get(folder=folder)
-        if not hosted_folder:
-            gis.content.create_folder(folder)
-            print(f"Created folder: {folder}")
 
-        # Then move the item to the folder
-        items_to_keep.move(folder)    # Needs name in string format or the id
-        print(f"Moved '{items_to_keep.title}' ({layer_type}) to folder: '{folder}'")
-    except Exception as e:
-        print(f"Error moving item {items_to_keep.title} to folder '{folder}': {e}")
+# Step 1: Verify that both the ArcGIS Online and Portal profiles exist and can validate correctly
+print("Step 1: Verifying existence of arcgis profiles and validating connectivity...")
+check_and_validate_profile(agol_profile_name)
+check_and_validate_profile(portal_profile_name)
+print(" ")  # Printing space for legibility of returned text
 
 
-# # Step 1: Verify that both the ArcGIS Online and Portal profiles exist and can validate correctly
-# print("Step 1: Verifying existence of arcgis profiles and validating connectivity...")
-# check_and_validate_profile(agol_profile_name)
-# check_and_validate_profile(portal_profile_name)
-# print(" ")  # Printing space for legibility of returned text
-#
-#
-# # Step 2: Download a copy of hosted layers that are needed for the locators
-# print("Step 2: Downloading a copy of hosted layers that are needed for the locators...")
-# download_files(path=local_gdb_dir, gdb_name=local_gdb_name, layer_name=ssap_name,
-#                item_id='ab59956e886f403e8f427c2d675af4c3')
-# download_files(path=local_gdb_dir, gdb_name=local_gdb_name, layer_name=rcl_name,
-#                item_id='075860be1be94e8785afd6da1b75944e')
-# print(" ")  # Printing space for legibility of returned text
+# Step 2: Download a copy of hosted layers that are needed for the locators
+print("Step 2: Downloading a copy of hosted layers that are needed for the locators...")
+start_time = time.time()  # Start timing
+download_files(path=local_gdb_dir, gdb_name=local_gdb_name, layer_name=ssap_name,
+               item_id='ab59956e886f403e8f427c2d675af4c3')
+download_files(path=local_gdb_dir, gdb_name=local_gdb_name, layer_name=rcl_name,
+               item_id='075860be1be94e8785afd6da1b75944e')
+end_time = time.time()  # End timing
+print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes")
+print(" ")  # Printing space for legibility of returned text
 
 
 # Step 3: Search for and find all relevant locators both in the local file system and the hosting server
 print("Step 3: Create or rebuild locators...")
-
-# '''Locators to rebuild: PointAddress_CallRouting.loc and StreetAddress_CallRouting.loc'''  # No Need to publish
-# create_individual_loc(layer='RoadCenterlines', locname='PointAddress_CallRouting')
-# create_individual_loc(layer='AddressPoints', locname='StreetAddress_CallRouting')
+start_time = time.time()  # Start timing
+'''Locators to rebuild: PointAddress_CallRouting.loc and StreetAddress_CallRouting.loc'''  # No Need to publish
+create_individual_loc(layer='RoadCenterlines', locname='PointAddress_CallRouting')
+create_individual_loc(layer='AddressPoints', locname='StreetAddress_CallRouting')
 
 '''Locator to publish: Composite_CallRouting.loc. Create if needed'''  # No need to rebuild composites
 create_composite_loc(name='Composite_CallRouting', loc_type='PointStreetComposite',
@@ -575,51 +557,54 @@ publish_locator(profile=portal_profile_name, locname='Composite_CallRouting',
                      'Composed of individual point and street address locators',
                 batchsize=1000, sharing='ORG',
                 hosted_folder='Locators')
+'''Locators to rebuild and publish: StreetAddress_Standalone and PointAddress_Standalone'''
+create_individual_loc(layer='RoadCenterlines', locname='StreetAddress_Standalone')
+create_individual_loc(layer='AddressPoints', locname='PointAddress_Standalone')
+publish_locator(profile=portal_profile_name, locname='StreetAddress_Standalone',
+                locdata=r'\\10.10.30.59\gis\Locators\StreetAddress_Standalone.loc',
+                desc='Streets-only locator for use in batch geocoding', batchsize=5000, sharing='ORG',
+                hosted_folder='Locators')
+publish_locator(profile=portal_profile_name, locname='PointAddress_Standalone',
+                locdata=r'\\10.10.30.59\gis\Locators\PointAddress_Standalone.loc',
+                desc='Address-only locator for use in batch geocoding', batchsize=5000, sharing='ORG',
+                hosted_folder='Locators')
+end_time = time.time()  # End timing
+print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes")
+print(" ")  # Printing space for legibility of returned text
 
-# '''Locator to rebuild: StreetAddress_Standalone'''
-# create_individual_loc(layer='RoadCenterlines', locname='StreetAddress_Standalone')
-# publish_locator(profile=portal_profile_name, locname='StreetAddress_Standalone',
-#                 locdata=r'\\10.10.30.59\gis\Locators\StreetAddress_Standalone.loc',
-#                 desc='Streets-only locator for use in batch geocoding', batchsize=5000, sharing='ORG',
-#                 hosted_folder='Locators')
-#
-# '''Locator to rebuild: PointAddress_Standalone'''
-# create_individual_loc(layer='AddressPoints', locname='PointAddress_Standalone')
-# publish_locator(profile=portal_profile_name, locname='PointAddress_Standalone',
-#                 locdata=r'\\10.10.30.59\gis\Locators\PointAddress_Standalone.loc',
-#                 desc='Address-only locator for use in batch geocoding', batchsize=5000, sharing='ORG',
-#                 hosted_folder='Locators')
-
-# Next up are:
-# POI_DistanceMarkers
-# POI_Parks
-# POI_RailPosts -- merge with dist markers
-# POI_Parcels
-# Composite_POI
+# # Next up are:
+# # POI_DistanceMarkers
+# # POI_Parks
+# # POI_RailPosts -- merge with dist markers
+# # POI_Parcels
+# # Composite_POI
 # print(" ")  # Printing space for legibility of returned text
 
 
-# # Step 4: Rebuild and publish VTPK files
-# print("Step 4: Rebuilding and publishing vector tile packages...")
-# create_vtpk(proj_path=r'\\10.10.30.59\gis\Radius', proj_name=f'Radius Dispatch Map.aprx', map_index=0)
-# cleanup_local_files(dirpath=r'\\10.10.30.59\gis\Radius\VectorTilePackage', filetype=r'.vtpk', pattern='Version1')
-# publish_vtpk(itemid='b19e4bb4281649b5b0dc36bf46710097', vtpk_version=1, sharing='EVERYONE',
-#              description='Vector tile package intended to be used WITHOUT imagery')
-# create_vtpk(proj_path=r'\\10.10.30.59\gis\Radius', proj_name=f'Radius Dispatch Map.aprx', map_index=1)
-# cleanup_local_files(dirpath=r'\\10.10.30.59\gis\Radius\VectorTilePackage', filetype=r'.vtpk', pattern='Version2')
-# publish_vtpk(itemid='a610cf7eda42405399bdfb1bb20fc241', vtpk_version=2, sharing='EVERYONE',
-#              description='Vector tile package intended to be used WITH imagery')
-# print(" ")  # Printing space for legibility of returned text
-#
-#
-# # Step 5: Clean up old files locally and in Portal
-# print("Step 5: Cleaning up old files locally and in portal...")
-# # IMPORTANT. Be sure to test ReGex prior to changing re_pattern
-# portal_file_cleanup(re_pattern=r"Version1_\d{14}", layer_type="Vector Tile Package", folder='Vector Tile Packages')
-# portal_file_cleanup(re_pattern=r"Version1_\d{14}_\d{4}_\d{2}_\d{2}_\d{2}_\d{2}",
-#                     layer_type="Vector Tile Layer", folder='Vector Tile Packages')
-# portal_file_cleanup(re_pattern=r"Version2_\d{14}", layer_type="Vector Tile Package", folder='Vector Tile Packages')
-# portal_file_cleanup(re_pattern=r"Version2_\d{14}_\d{4}_\d{2}_\d{2}_\d{2}_\d{2}",
-#                     layer_type="Vector Tile Layer", folder='Vector Tile Packages')
-# print("Done cleaning up old files")
-# print(" ")  # Printing space for legibility of returned text
+# Step 4: Rebuild and publish VTPK files
+print("Step 4: Rebuilding and publishing vector tile packages...")
+start_time = time.time()  # Start timing
+create_vtpk(proj_path=r'\\10.10.30.59\gis\Radius', proj_name=f'Radius Dispatch Map.aprx', map_index=0)
+cleanup_local_files(dirpath=r'\\10.10.30.59\gis\Radius\VectorTilePackage', filetype=r'.vtpk', pattern='Version1')
+publish_vtpk(itemid='b19e4bb4281649b5b0dc36bf46710097', vtpk_version=1,
+             description='Vector tile package intended to be used WITHOUT imagery')
+create_vtpk(proj_path=r'\\10.10.30.59\gis\Radius', proj_name=f'Radius Dispatch Map.aprx', map_index=1)
+cleanup_local_files(dirpath=r'\\10.10.30.59\gis\Radius\VectorTilePackage', filetype=r'.vtpk', pattern='Version2')
+publish_vtpk(itemid='a610cf7eda42405399bdfb1bb20fc241', vtpk_version=2,
+             description='Vector tile package intended to be used WITH imagery')
+end_time = time.time()  # End timing
+print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes")
+print(" ")  # Printing space for legibility of returned text
+
+
+# Step 5: Clean up old files locally and in Portal
+print("Step 5: Cleaning up old files locally and in portal...")
+start_time = time.time()  # Start timing
+portal_file_cleanup(re_pattern=r"Version1_\d{14}", layer_type="Vector Tile Package", role="primary")
+portal_file_cleanup(re_pattern=r"Version1_\d{4}_\d{2}_\d{2}_\d{2}_\d{2}", layer_type="Vector Tile Layer", role="backup")
+portal_file_cleanup(re_pattern=r"Version2_\d{14}", layer_type="Vector Tile Package", role="primary")
+portal_file_cleanup(re_pattern=r"Version2_\d{4}_\d{2}_\d{2}_\d{2}_\d{2}", layer_type="Vector Tile Layer", role="backup")
+print("Done cleaning up old files")
+end_time = time.time()  # End timing
+print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes")
+print(" ")  # Printing space for legibility of returned text
