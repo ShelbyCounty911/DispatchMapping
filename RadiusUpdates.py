@@ -1,4 +1,4 @@
-# Script that checks for the existence of locators and creates them if necessary. It rebuilds them as well.
+# Script that automates the update process for Radius Plus.
 # By Bruno Blanco for Shelby County TN Emergency Communications District
 # Version 1.0.0 released to production on Nov 25th, 2024.
 
@@ -10,15 +10,12 @@ import arcpy
 import datetime
 import logging
 import time
+import sys
 
-# Critical parameters. Always make sure that they are correct
-locator_folder = r"\\10.10.30.59\gis\Locators"  # Local directory where locators are saved
-local_gdb_dir = r"\\10.10.30.59\gis\Locators\Data"  # Local directory where data for locators is saved
+# Critical parameters. Edit as needed
+root_dir = r"\\10.10.30.59\gis"  # Local directory where locators are saved
 ags_conn = 'C:\\GIS\\Automation\\Radius\\RadiusUpdates\\arcgis_server_connection.ags'
-
-# Critical default parameters. Should always work, but can be changed as needed
-agol_url = 'https://scecd.maps.arcgis.com'
-portal_url = 'https://arcgis.shelbycounty911.org/portal'
+enterprise_url = 'https://arcgis.shelbycounty911.org'
 agol_profile_name = 'agol'
 portal_profile_name = 'portal'
 rcl_re_values = ['rcl', 'road', 'centerline']
@@ -58,23 +55,21 @@ rcl_field_mapping = ['StreetAddress.HOUSE_NUMBER_FROM_LEFT RoadCenterlines.L_F_A
                      'StreetAddress.POSTAL_LEFT RoadCenterlines.ZIP_L',
                      'StreetAddress.POSTAL_RIGHT RoadCenterlines.ZIP_R'
                      ]
+
+# Optional/default parameters. Edit as needed
+default_portal_username = "sc911admin"
+default_agol_username = "Brunoblanco"
+ssap_name = 'AddressPoints'  # Used when saving files in local GDBs
+rcl_name = 'RoadCenterlines'  # Used when saving files in local GDBs
 home_dir = os.path.expanduser("~")
 downloads_dir = f"{home_dir}\\AppData\\Local\\Temp"  # Temp downloads location
 
-# Optional default parameters. Edit as needed
-server_url = 'https://arcgis.shelbycounty911.org/server'
-default_portal_username = "sc911admin"
-default_agol_username = "Brunoblanco"
-local_gdb_name = "LocatorData.gdb"
-ssap_name = 'AddressPoints'  # Used when saving files in local GDBs
-rcl_name = 'RoadCenterlines'  # Used when saving files in local GDBs
-
 
 # Configure logging to output to the console
-logging.basicConfig(
-    level=logging.ERROR,  # Change to INFO if troubleshooting
-    format="%(asctime)s - %(levelname)s - %(message)s")
+logging.basicConfig(level=logging.ERROR, format="%(asctime)s - %(levelname)s - %(message)s") # Change to INFO as needed
 
+# Set overwrite env to true
+arcpy.env.overwriteOutput = True
 
 def ask_yes_no(question):
     """Generic yes or no input function"""
@@ -150,12 +145,60 @@ def check_hosted_layer(profile, item_id):
         print(f"An error occurred: {e}")
 
 
-def download_files(path, gdb_name, layer_name, item_id):
+def create_sde_conn(dirpath, conn_name, conn_type, auth_type, instance, database):
+    """Create SDE Connection"""
+    arcpy.CreateDatabaseConnection_management(
+        out_folder_path=dirpath,
+        out_name=conn_name,
+        database_platform=conn_type,    # Note: if using Oracle, also use the 'schema' arg here
+        instance=instance,
+        account_authentication=auth_type,
+        username=input("Enter username: ") if auth_type == 'DATABASE' else "",  # OSAuth does not need a username
+        password=input("Enter password: ") if auth_type == 'DATABASE' else "",  # OSAuth does not need a password
+        save_user_pass='SAVE_USERNAME',
+        database=database,
+        version_type='BRANCH',          # Sets version to DEFAULT. Set version = '<Version name>' if needed
+    )
+
+
+def check_local_conn(conn_type, dirpath):
+    """Check connectivity of local layers like SQL and shared folders"""
+    # Standardize connection type
+    conn_type = conn_type.upper()
+
+    # Verify connections
+    if conn_type == 'SQL':
+        try:
+            arcpy.env.workspace = dirpath
+            datasets = arcpy.ListDatasets()
+            if datasets is not None:
+                print(f"Connection to SQL using '{dirpath}' is valid")
+                return True
+            else:
+                raise ValueError(f"Could not connect to '{dirpath}'. "
+                                 f"This connection is required for vector tile package creation.")
+        except Exception as e:
+            print(f"Error connecting to SQL: {e}")
+    elif conn_type in ['SHARED', 'SHARED_FOLDER', 'SHARED_DIR', 'FOLDER', 'DIR']:
+        try:
+            if os.listdir(dirpath):
+                print(f"Connection to shared directory '{dirpath}' is valid")
+                return True
+            else:
+                raise ValueError(f"Could not connect to shared directory '{dirpath}'. "
+                                 f"Verify connectivity and try again.")
+        except Exception as e:
+            print(f"Error accessing shared directory: {e}")
+    print("Exiting...")
+    sys.exit(1)
+
+
+def download_files(dpath, gdb_name, layer_name, item_id):
     """Verify that the local gdb and layers exist. Create if not. Then copy"""
     # Set the gdb locations and layer names
     new_gdb_path = os.path.join(downloads_dir, gdb_name)  # Temp gdb for downloads. Deleted at the end
     new_fc = f"{new_gdb_path}\\{layer_name}"
-    existing_gdb_path = os.path.join(path, gdb_name)  # Existing gdb where final local copies of the data reside
+    existing_gdb_path = os.path.join(dpath, gdb_name)  # Existing gdb where final local copies of the data reside
     existing_fc = f"{existing_gdb_path}\\{layer_name}"
 
     try:    # Get hosted layers from previous functions and save them in a temp downloads folder
@@ -181,7 +224,7 @@ def download_files(path, gdb_name, layer_name, item_id):
         # Make sure that the gdb exists. Create it if not
         if not arcpy.Exists(existing_gdb_path):
             print(f"'{existing_gdb_path}' does not exist. Creating it...")
-            arcpy.CreateFileGDB_management(path, gdb_name)
+            arcpy.CreateFileGDB_management(dpath, gdb_name)
 
             # Then copy the data we just downloaded from the temp location to the permanent location
             arcpy.management.Copy(in_data=new_fc, out_data=existing_fc)
@@ -216,7 +259,7 @@ def get_locator_field_mapping(layer):
     return field_mapping, field_mapping_role
 
 
-def get_local_locator(path, locname):
+def get_local_locator(dpath, locname):
     """Find and fetch local locator files (.loc and .loz)"""
     # Append extensions if not already present
     loc = locname if locname.endswith('.loc') else f"{locname}.loc"
@@ -224,7 +267,7 @@ def get_local_locator(path, locname):
 
     # Walk through the directory and search for both files
     loc_full_path, loz_full_path = None, None
-    for root, _, files in os.walk(path):
+    for root, _, files in os.walk(dpath):
         if loc in files:
             loc_full_path = os.path.join(root, loc)
         if loz in files:
@@ -238,9 +281,11 @@ def get_local_locator(path, locname):
 def create_individual_loc(layer, locname):
     """Create or rebuild a local locator"""
     # Set local locator location and data. Fetch from other functions as necessary
-    loc_data = os.path.join(local_gdb_dir, local_gdb_name, layer)
-    loc, _ = get_local_locator(path=locator_folder, locname=locname)  # retrieving this way to avoid issues with Nones
-    _, loz = get_local_locator(path=locator_folder, locname=locname)  # retrieving this way to avoid issues with Nones
+    local_gdb_name = "LocatorData.gdb"
+    loc_data = os.path.join(root_dir, "Locators\Data", local_gdb_name, layer)
+    folder = os.path.join(root_dir, "Locators")
+    loc, _ = get_local_locator(dpath=folder, locname=locname)  # retrieving this way to avoid issues with Nones
+    _, loz = get_local_locator(dpath=folder, locname=locname)  # retrieving this way to avoid issues with Nones
 
     # Check if source data exists
     if loc_data is None:
@@ -261,8 +306,8 @@ def create_individual_loc(layer, locname):
     try:
         # Create a new locator if it doesn't already exist
         if loc is None:
-            loc = os.path.join(locator_folder, f"{locname}.loc")
-            print(f"Using default location of '{locator_folder}' for new '{locname}' locator")
+            loc = os.path.join(folder, f"{locname}.loc")
+            print(f"Using default location of '{folder}' for new '{locname}' locator")
             arcpy.geocoding.CreateLocator(
                 country_code="USA",
                 primary_reference_data=primary_ref_data,
@@ -323,7 +368,7 @@ def create_composite_loc(name, loc_type, loc1, loc1_role, loc2, loc2_role):
     poi_composite = ['pending']
 
     # Check whether the locator already exists in the default locator folder. Create it if not
-    composite_loc_path = os.path.join(locator_folder, f"{name}.loc")
+    composite_loc_path = os.path.join(root_dir, "Locators", name + ".loc")
     if os.path.exists(composite_loc_path):
         print(f"{composite_loc_path} already exists. Proceeding...")
         return composite_loc_path
@@ -364,12 +409,12 @@ def publish_locator(profile, locname, locdata, desc, batchsize, sharing, hosted_
     try:    # Attempt to publish locator
         # Step 1: Create a definition draft
         arcpy.CreateGeocodeSDDraft(
-            loc_path=locdata, out_sddraft=sddraft_path, service_name=locname, server_type='FROM_CONNECTION_FILE',
+            loc_path=locdata, out_sddraft=sddraft_path, service_name=locname, server_type='ARCGIS_SERVER',
             connection_file_path=ags_conn, folder_name=hosted_folder, summary=desc, max_result_size=5,
             max_batch_size=batchsize, suggested_batch_size=batchsize, overwrite_existing_service=True)
         # Step 2: Stage and upload the service definition
         arcpy.server.StageService(sddraft_path, sd_path)
-        arcpy.UploadServiceDefinition_server(in_sd_file=sd_path, in_server=server_url)
+        arcpy.UploadServiceDefinition_server(in_sd_file=sd_path, in_server=enterprise_url + '/server')
     except Exception as exc:
         arcpy.AddError(f"An error occurred while trying to upload service definition. {exc}")
         return None
@@ -397,7 +442,6 @@ def publish_locator(profile, locname, locdata, desc, batchsize, sharing, hosted_
         print(f"An error occurred in sharing: {exc}")
         return None
 
-
 def create_vtpk(proj_path, proj_name, map_index):
     """Recreate vector tile packages and publish them"""
     # Set up static params
@@ -411,19 +455,11 @@ def create_vtpk(proj_path, proj_name, map_index):
     proj_map = project.listMaps()[map_index]
     new_vtpk = os.path.join(vtpk_folder, f"Version{map_index + 1}_{date_time}.vtpk")  # Eg: \Dir\Version1_20241113.vtpk
 
-    # Set overwrite environment
-    arcpy.env.overwriteOutput = True
+    # Create vector tile index. Overwrite existing file if necessary
+    arcpy.CreateVectorTileIndex_management(in_map=proj_map, service_type="ONLINE", out_featureclass=tile_index)
 
-    try:  # Create or update tile index
-        if not os.path.exists(tile_index):
-            arcpy.CreateFileGDB_management(out_folder_path=vtpk_folder, out_name='VTPK_Data.gdb')
-        arcpy.CreateVectorTileIndex_management(in_map=proj_map, service_type="ONLINE",
-                                               out_featureclass=tile_index)
-    except arcpy.ExecuteError:
-        logging.error("Error in creating vector tile index: %s", arcpy.GetMessages(2))
-        return None
-
-    try:  # Create new vtpk
+    # Create new vtpk
+    try:
         arcpy.CreateVectorTilePackage_management(
             in_map=proj_map,
             output_file=new_vtpk,
@@ -457,7 +493,7 @@ def publish_vtpk(itemid, vtpk_version, description):
     if len(matching_file) != 1:
         print(f"Error: Expecting exactly ONE vector tile package in {dirpath}. Got {len(matching_file)} instead")
         return None
-    vtpk_path = os.path.join(dirpath, matching_file[0])
+    full_vtpk_path = os.path.join(dirpath, matching_file[0])
 
     # Upload vector tile package file to portal
     item_properties = {
@@ -473,7 +509,7 @@ def publish_vtpk(itemid, vtpk_version, description):
     folder = gis.content.folder.create(folder_name) if existing_folder is None else existing_folder
 
     # Upload vtpk to portal
-    vtpk_item = folder.add(item_properties, vtpk_path)
+    vtpk_item = folder.add(item_properties, full_vtpk_path)
 
     # Publish new item, replace existing, and share publicly
     if vtpk_item:   # Ensure that the add operation completes before proceeding
@@ -522,74 +558,85 @@ def portal_file_cleanup(re_pattern, layer_type, role):
 
 
 # Step 1: Verify that both the ArcGIS Online and Portal profiles exist and can validate correctly
-print("Step 1: Verifying existence of arcgis profiles and validating connectivity...")
+print("Step 1: Validating connectivity...")
+start_time = time.time()
 check_and_validate_profile(agol_profile_name)
 check_and_validate_profile(portal_profile_name)
-print(" ")  # Printing space for legibility of returned text
+check_local_conn(conn_type='SHARED', dirpath=root_dir)
+
+"""Create local connection files and test them"""
+create_sde_conn(dirpath=root_dir + "\\Connections\\SDE", conn_name='SCECD', conn_type='SQL_SERVER',
+                auth_type='OPERATING_SYSTEM_AUTH', instance="ARCDB01", database='SCECD')
+check_local_conn(conn_type='SQL', dirpath=root_dir + "\\Connections\\SDE\\SCECD.sde")
+create_sde_conn(dirpath=root_dir + "\\Connections\\SDE", conn_name='RegionalData', conn_type='SQL_SERVER',
+                auth_type='OPERATING_SYSTEM_AUTH', instance="ARCDB01", database='RegionalData')
+check_local_conn(conn_type='SQL', dirpath=root_dir + "\\Connections\\SDE\\RegionalData.sde")
+end_time = time.time()
+print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes")
+print(" ")  # Printing space for legibility of console messages
 
 
 # Step 2: Download a copy of hosted layers that are needed for the locators
 print("Step 2: Downloading a copy of hosted layers that are needed for the locators...")
 start_time = time.time()  # Start timing
-download_files(path=local_gdb_dir, gdb_name=local_gdb_name, layer_name=ssap_name,
-               item_id='ab59956e886f403e8f427c2d675af4c3')
-download_files(path=local_gdb_dir, gdb_name=local_gdb_name, layer_name=rcl_name,
-               item_id='075860be1be94e8785afd6da1b75944e')
+path = os.path.join(root_dir, "Locators\Data")
+download_files(dpath=path, gdb_name="LocatorData.gdb", layer_name=ssap_name, item_id='ab59956e886f403e8f427c2d675af4c3')
+download_files(dpath=path, gdb_name="LocatorData.gdb", layer_name=rcl_name, item_id='075860be1be94e8785afd6da1b75944e')
 end_time = time.time()  # End timing
 print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes")
-print(" ")  # Printing space for legibility of returned text
+print(" ")  # Printing space for legibility of console messages
 
 
 # Step 3: Search for and find all relevant locators both in the local file system and the hosting server
-print("Step 3: Create or rebuild locators...")
+print("Step 3: Creating/rebuilding locators...")
 start_time = time.time()  # Start timing
-'''Locators to rebuild: PointAddress_CallRouting.loc and StreetAddress_CallRouting.loc'''  # No Need to publish
+path = os.path.join(root_dir, "Locators")
+
+'''Call Routing locators. Rebuild individual ones, create composite if needed, and republish composite'''
 create_individual_loc(layer='RoadCenterlines', locname='PointAddress_CallRouting')
 create_individual_loc(layer='AddressPoints', locname='StreetAddress_CallRouting')
-
-'''Locator to publish: Composite_CallRouting.loc. Create if needed'''  # No need to rebuild composites
 create_composite_loc(name='Composite_CallRouting', loc_type='PointStreetComposite',
-                     loc1=r'\\10.10.30.59\gis\Locators\PointAddress_CallRouting.loc', loc1_role="PointAddress",
-                     loc2=r'\\10.10.30.59\gis\Locators\StreetAddress_CallRouting.loc', loc2_role="StreetAddress")
+                     loc1=path + r'\PointAddress_CallRouting.loc', loc1_role="PointAddress",
+                     loc2=path + r'\StreetAddress_CallRouting.loc', loc2_role="StreetAddress")
 publish_locator(profile=portal_profile_name, locname='Composite_CallRouting',
-                locdata=r'\\10.10.30.59\gis\Locators\Composite_CallRouting.loc',
+                locdata=path + r'\Composite_CallRouting.loc',
                 desc='Composite locator for use in call routing/call plotting applications. '
                      'Composed of individual point and street address locators',
                 batchsize=1000, sharing='ORG',
                 hosted_folder='Locators')
-'''Locators to rebuild and publish: StreetAddress_Standalone and PointAddress_Standalone'''
+
+'''Standalone batch locators'''
 create_individual_loc(layer='RoadCenterlines', locname='StreetAddress_Standalone')
 create_individual_loc(layer='AddressPoints', locname='PointAddress_Standalone')
 publish_locator(profile=portal_profile_name, locname='StreetAddress_Standalone',
-                locdata=r'\\10.10.30.59\gis\Locators\StreetAddress_Standalone.loc',
-                desc='Streets-only locator for use in batch geocoding', batchsize=5000, sharing='ORG',
-                hosted_folder='Locators')
+                locdata=path + r'\StreetAddress_Standalone.loc', desc='Streets-only locator for use in batch geocoding',
+                batchsize=5000, sharing='ORG', hosted_folder='Locators')
 publish_locator(profile=portal_profile_name, locname='PointAddress_Standalone',
-                locdata=r'\\10.10.30.59\gis\Locators\PointAddress_Standalone.loc',
-                desc='Address-only locator for use in batch geocoding', batchsize=5000, sharing='ORG',
-                hosted_folder='Locators')
+                locdata=path + r'\PointAddress_Standalone.loc', desc='Address-only locator for use in batch geocoding',
+                batchsize=5000, sharing='ORG', hosted_folder='Locators')
 end_time = time.time()  # End timing
 print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes")
-print(" ")  # Printing space for legibility of returned text
+print(" ")  # Printing space for legibility of console messages
 
-# # Next up are:
-# # POI_DistanceMarkers
-# # POI_Parks
-# # POI_RailPosts -- merge with dist markers
-# # POI_Parcels
-# # Composite_POI
-# print(" ")  # Printing space for legibility of returned text
+# Next up are:
+# POI_DistanceMarkers
+# POI_Parks
+# POI_RailPosts -- merge with dist markers
+# POI_Parcels
+# Composite_POI
 
 
 # Step 4: Rebuild and publish VTPK files
 print("Step 4: Rebuilding and publishing vector tile packages...")
 start_time = time.time()  # Start timing
-create_vtpk(proj_path=r'\\10.10.30.59\gis\Radius', proj_name=f'Radius Dispatch Map.aprx', map_index=0)
-cleanup_local_files(dirpath=r'\\10.10.30.59\gis\Radius\VectorTilePackage', filetype=r'.vtpk', pattern='Version1')
+path = os.path.join(root_dir, "Radius")
+vtpk_path = os.path.join(path, "VectorTilePackage")
+create_vtpk(proj_path=path, proj_name=f'Radius Dispatch Map.aprx', map_index=0)
+cleanup_local_files(dirpath=vtpk_path, filetype=r'.vtpk', pattern='Version1')
 publish_vtpk(itemid='b19e4bb4281649b5b0dc36bf46710097', vtpk_version=1,
              description='Vector tile package intended to be used WITHOUT imagery')
-create_vtpk(proj_path=r'\\10.10.30.59\gis\Radius', proj_name=f'Radius Dispatch Map.aprx', map_index=1)
-cleanup_local_files(dirpath=r'\\10.10.30.59\gis\Radius\VectorTilePackage', filetype=r'.vtpk', pattern='Version2')
+create_vtpk(proj_path=path, proj_name=f'Radius Dispatch Map.aprx', map_index=1)
+cleanup_local_files(dirpath=vtpk_path, filetype=r'.vtpk', pattern='Version2')
 publish_vtpk(itemid='a610cf7eda42405399bdfb1bb20fc241', vtpk_version=2,
              description='Vector tile package intended to be used WITH imagery')
 end_time = time.time()  # End timing
