@@ -654,5 +654,4 @@ portal_file_cleanup(re_pattern=r"Version2_\d{4}_\d{2}_\d{2}_\d{2}_\d{2}", layer_
 print("Done cleaning up old files")
 end_time = time.time()  # End timing
 print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes")
-print("test")
 print(" ")  # Printing space for legibility of returned text
