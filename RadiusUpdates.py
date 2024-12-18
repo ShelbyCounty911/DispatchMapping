@@ -564,13 +564,13 @@ check_and_validate_profile(agol_profile_name)
 check_and_validate_profile(portal_profile_name)
 check_local_conn(conn_type='SHARED', dirpath=root_dir)
 
-"""Create local connection files and test them"""
-create_sde_conn(dirpath=root_dir + "\\Connections\\SDE", conn_name='SCECD', conn_type='SQL_SERVER',
-                auth_type='OPERATING_SYSTEM_AUTH', instance="ARCDB01", database='SCECD')
-check_local_conn(conn_type='SQL', dirpath=root_dir + "\\Connections\\SDE\\SCECD.sde")
-create_sde_conn(dirpath=root_dir + "\\Connections\\SDE", conn_name='RegionalData', conn_type='SQL_SERVER',
-                auth_type='OPERATING_SYSTEM_AUTH', instance="ARCDB01", database='RegionalData')
-check_local_conn(conn_type='SQL', dirpath=root_dir + "\\Connections\\SDE\\RegionalData.sde")
+# """Create local connection files and test them"""
+# create_sde_conn(dirpath=root_dir + "\\Connections\\SDE", conn_name='SCECD', conn_type='SQL_SERVER',
+#                 auth_type='OPERATING_SYSTEM_AUTH', instance="ARCDB01", database='SCECD')
+# check_local_conn(conn_type='SQL', dirpath=root_dir + "\\Connections\\SDE\\SCECD.sde")
+# create_sde_conn(dirpath=root_dir + "\\Connections\\SDE", conn_name='RegionalData', conn_type='SQL_SERVER',
+#                 auth_type='OPERATING_SYSTEM_AUTH', instance="ARCDB01", database='RegionalData')
+# check_local_conn(conn_type='SQL', dirpath=root_dir + "\\Connections\\SDE\\RegionalData.sde")
 end_time = time.time()
 print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes")
 print(" ")  # Printing space for legibility of console messages
