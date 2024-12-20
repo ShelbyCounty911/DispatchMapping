@@ -16,6 +16,7 @@ import sys
 root_dir = r"\\10.10.30.59\gis"  # Local directory where locators are saved
 ags_conn = 'C:\\GIS\\Automation\\Radius\\RadiusUpdates\\arcgis_server_connection.ags'
 enterprise_url = 'https://arcgis.shelbycounty911.org'
+agol_url = 'https://scecd.maps.arcgis.com/home'
 agol_profile_name = 'agol'
 portal_profile_name = 'portal'
 rcl_re_values = ['rcl', 'road', 'centerline']
@@ -107,24 +108,31 @@ def cleanup_local_files(dirpath, filetype, pattern):
 
 def check_and_validate_profile(profile):
     """Check if an ArcGIS Online or Portal profile exists and is valid. Creates it if necessary."""
-    # Determine profile type and validate connection
-    if re.search(pattern=r'agol|portal', string=profile, flags=re.IGNORECASE):
-        # Attempt to load and validate the profile
+    # Try to create a GIS object using the profile
+    try:
         gis = GIS(profile=profile)
-        if gis.users.me:
-            print(f"Connection to '{profile}' is valid")
+        if gis and gis.users.me:
+            print(f"Successfully connected to '{profile}'. Proceeding...")
+            return True
+    except Exception as e:
+        print(f"Connection using profile '{profile}' is invalid. Error: {e}. Proceeding with profile creation...")
+
+    # Prompt for manual credentials if the profile is invalid or not found
+    print(f"Profile '{profile}' not found or is invalid. Please enter credentials to create it.")
+    url = input("Enter URL: ")
+    username = input("Enter username: ")
+    password = input("Enter password: ")
+
+    try:
+        gis = GIS(url=url, username=username, password=password, profile=profile)
+        if gis and gis.users.me:
+            print(f"Profile '{profile}' created and saved successfully.")
             return True
         else:
-            print(f"Could not connect to '{profile}'")
-            return False
-    else:   # If profile type is unknown, prompt for credentials to create it
-        print(f"'{profile}' did not match expected 'agol' or 'portal' naming conventions")
-        url = input("Enter URL: ")
-        username = input("Enter username: ")
-        password = input("Enter password: ")
-        GIS(url=url, username=username, password=password, profile=profile)
-        print(f"Profile '{profile}' created and saved successfully.")
-        return True
+            print(f"Failed to create profile '{profile}'. Please check your details.")
+    except Exception as e:
+        print(f"Failed to create profile '{profile}': {e}")
+    return False
 
 
 def check_hosted_layer(profile, item_id):
