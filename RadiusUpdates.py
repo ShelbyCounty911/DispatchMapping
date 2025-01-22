@@ -21,7 +21,8 @@ agol_profile_name = 'agol'
 portal_profile_name = 'portal'
 rcl_re_values = ['rcl', 'road', 'centerline']
 ssap_re_values = ['ssap', 'address', 'structure']
-ssap_field_mapping = ['PointAddress.HOUSE_NUMBER AddressPoints.STNUM',
+ssap_field_mapping = ['PointAddress.FEATURE_ID AddressPoints.OBJECTID',
+                      'PointAddress.HOUSE_NUMBER AddressPoints.STNUM',
                       'PointAddress.STREET_PREFIX_DIR AddressPoints.PREDIR',
                       'PointAddress.STREET_PREFIX_TYPE AddressPoints.PRETYPE',
                       'PointAddress.STREET_NAME AddressPoints.NAME',
@@ -38,7 +39,8 @@ ssap_field_mapping = ['PointAddress.HOUSE_NUMBER AddressPoints.STNUM',
                       'PointAddress.POSTAL AddressPoints.ZIP',
                       'PointAddress.POSTAL_EXT AddressPoints.ZIP4',
                       ]
-rcl_field_mapping = ['StreetAddress.HOUSE_NUMBER_FROM_LEFT RoadCenterlines.L_F_ADD',
+rcl_field_mapping = ['StreetAddress.FEATURE_ID RoadCenterlines.OBJECTID',
+                     'StreetAddress.HOUSE_NUMBER_FROM_LEFT RoadCenterlines.L_F_ADD',
                      'StreetAddress.HOUSE_NUMBER_TO_LEFT RoadCenterlines.L_T_ADD',
                      'StreetAddress.HOUSE_NUMBER_FROM_RIGHT RoadCenterlines.R_F_ADD',
                      'StreetAddress.HOUSE_NUMBER_TO_RIGHT RoadCenterlines.R_T_ADD',
@@ -286,7 +288,7 @@ def get_local_locator(dpath, locname):
     return loc_full_path, loz_full_path
 
 
-def create_individual_loc(layer, locname):
+def create_individual_loc(layer, locname, version):
     """Create or rebuild a local locator"""
     # Set local locator location and data. Fetch from other functions as necessary
     local_gdb_name = "LocatorData.gdb"
@@ -322,7 +324,8 @@ def create_individual_loc(layer, locname):
                 field_mapping=field_mapping,
                 out_locator=loc,
                 language_code="ENG",
-                precision_type="GLOBAL_HIGH")
+                precision_type="GLOBAL_HIGH",
+                version_compatibility=version)
             print(f"{loc} created successfully.")
         else:   # Assume that the locator already exists
             try:    # Attempt to rebuild existing locator
@@ -601,8 +604,8 @@ start_time = time.time()  # Start timing
 path = os.path.join(root_dir, "Locators")
 
 '''Call Routing locators. Rebuild individual ones, create composite if needed, and republish composite'''
-create_individual_loc(layer='RoadCenterlines', locname='PointAddress_CallRouting')
-create_individual_loc(layer='AddressPoints', locname='StreetAddress_CallRouting')
+create_individual_loc(layer='RoadCenterlines', locname='StreetAddress_CallRouting', version="V3_0_TO_3_3")
+create_individual_loc(layer='AddressPoints', locname='PointAddress_CallRouting', version="V3_0_TO_3_3")
 create_composite_loc(name='Composite_CallRouting', loc_type='PointStreetComposite',
                      loc1=path + r'\PointAddress_CallRouting.loc', loc1_role="PointAddress",
                      loc2=path + r'\StreetAddress_CallRouting.loc', loc2_role="StreetAddress")
@@ -614,8 +617,8 @@ publish_locator(profile=portal_profile_name, locname='Composite_CallRouting',
                 hosted_folder='Locators')
 
 '''Standalone batch locators'''
-create_individual_loc(layer='RoadCenterlines', locname='StreetAddress_Standalone')
-create_individual_loc(layer='AddressPoints', locname='PointAddress_Standalone')
+create_individual_loc(layer='RoadCenterlines', locname='StreetAddress_Standalone', version="V3_0_TO_3_3")
+create_individual_loc(layer='AddressPoints', locname='PointAddress_Standalone', version="V3_0_TO_3_3")
 publish_locator(profile=portal_profile_name, locname='StreetAddress_Standalone',
                 locdata=path + r'\StreetAddress_Standalone.loc', desc='Streets-only locator for use in batch geocoding',
                 batchsize=5000, sharing='ORG', hosted_folder='Locators')
