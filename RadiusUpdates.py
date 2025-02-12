@@ -648,9 +648,9 @@ print(" ")  # Printing space for legibility of returned text
 print("Step 5: Cleaning up old files locally and in portal...")
 start_time = time.time()  # Start timing
 portal_file_cleanup(re_pattern=r"Version1_\d{14}", layer_type="Vector Tile Package", role="primary")
-portal_file_cleanup(re_pattern=r"Version1_\d{4}_\d{2}_\d{2}_\d{2}_\d{2}", layer_type="Vector Tile Layer", role="backup")
+portal_file_cleanup(re_pattern=r"Version1_\d{14}_\d{2}_\d{2}_\d{2}_\d{2}", layer_type="Vector Tile Layer", role="backup")
 portal_file_cleanup(re_pattern=r"Version2_\d{14}", layer_type="Vector Tile Package", role="primary")
-portal_file_cleanup(re_pattern=r"Version2_\d{4}_\d{2}_\d{2}_\d{2}_\d{2}", layer_type="Vector Tile Layer", role="backup")
+portal_file_cleanup(re_pattern=r"Version2_\d{14}_\d{2}_\d{2}_\d{2}_\d{2}", layer_type="Vector Tile Layer", role="backup")
 print("Done cleaning up old files")
 end_time = time.time()  # End timing
 print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes")
