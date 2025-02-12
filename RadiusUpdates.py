@@ -568,66 +568,66 @@ def portal_file_cleanup(re_pattern, layer_type, role):
             print(f"Error deleting item {item.title}: {e}")
 
 
-# Step 1: Verify that both the ArcGIS Online and Portal profiles exist and can validate correctly
-print("Step 1: Validating connectivity...")
-start_time = time.time()
-check_and_validate_profile(agol_profile_name)
-check_and_validate_profile(portal_profile_name)
-check_local_conn(conn_type='SHARED', dirpath=root_dir)
-
-# """Create local connection files and test them"""
-# create_sde_conn(dirpath=root_dir + "\\Connections\\SDE", conn_name='SCECD', conn_type='SQL_SERVER',
-#                 auth_type='OPERATING_SYSTEM_AUTH', instance="ARCDB01", database='SCECD')
-# check_local_conn(conn_type='SQL', dirpath=root_dir + "\\Connections\\SDE\\SCECD.sde")
-# create_sde_conn(dirpath=root_dir + "\\Connections\\SDE", conn_name='RegionalData', conn_type='SQL_SERVER',
-#                 auth_type='OPERATING_SYSTEM_AUTH', instance="ARCDB01", database='RegionalData')
-# check_local_conn(conn_type='SQL', dirpath=root_dir + "\\Connections\\SDE\\RegionalData.sde")
-end_time = time.time()
-print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes")
-print(" ")  # Printing space for legibility of console messages
-
-
-# Step 2: Download a copy of hosted layers that are needed for the locators
-print("Step 2: Downloading a copy of hosted layers that are needed for the locators...")
-start_time = time.time()  # Start timing
-path = os.path.join(root_dir, "Locators\Data")
-download_files(dpath=path, gdb_name="LocatorData.gdb", layer_name=ssap_name, item_id='ab59956e886f403e8f427c2d675af4c3')
-download_files(dpath=path, gdb_name="LocatorData.gdb", layer_name=rcl_name, item_id='075860be1be94e8785afd6da1b75944e')
-end_time = time.time()  # End timing
-print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes")
-print(" ")  # Printing space for legibility of console messages
-
-
-# Step 3: Search for and find all relevant locators both in the local file system and the hosting server
-print("Step 3: Creating/rebuilding locators...")
-start_time = time.time()  # Start timing
-path = os.path.join(root_dir, "Locators")
-
-'''Call Routing locators. Rebuild individual ones, create composite if needed, and republish composite'''
-create_individual_loc(layer='RoadCenterlines', locname='StreetAddress_CallRouting', version="V3_0_TO_3_3")
-create_individual_loc(layer='AddressPoints', locname='PointAddress_CallRouting', version="V3_0_TO_3_3")
-create_composite_loc(name='Composite_CallRouting', loc_type='PointStreetComposite',
-                     loc1=path + r'\PointAddress_CallRouting.loc', loc1_role="PointAddress",
-                     loc2=path + r'\StreetAddress_CallRouting.loc', loc2_role="StreetAddress")
-publish_locator(profile=portal_profile_name, locname='Composite_CallRouting',
-                locdata=path + r'\Composite_CallRouting.loc',
-                desc='Composite locator for use in call routing/call plotting applications. '
-                     'Composed of individual point and street address locators',
-                batchsize=1000, sharing='ORG',
-                hosted_folder='Locators')
-
-'''Standalone batch locators'''
-create_individual_loc(layer='RoadCenterlines', locname='StreetAddress_Standalone', version="V3_0_TO_3_3")
-create_individual_loc(layer='AddressPoints', locname='PointAddress_Standalone', version="V3_0_TO_3_3")
-publish_locator(profile=portal_profile_name, locname='StreetAddress_Standalone',
-                locdata=path + r'\StreetAddress_Standalone.loc', desc='Streets-only locator for use in batch geocoding',
-                batchsize=5000, sharing='ORG', hosted_folder='Locators')
-publish_locator(profile=portal_profile_name, locname='PointAddress_Standalone',
-                locdata=path + r'\PointAddress_Standalone.loc', desc='Address-only locator for use in batch geocoding',
-                batchsize=5000, sharing='ORG', hosted_folder='Locators')
-end_time = time.time()  # End timing
-print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes")
-print(" ")  # Printing space for legibility of console messages
+# # Step 1: Verify that both the ArcGIS Online and Portal profiles exist and can validate correctly
+# print("Step 1: Validating connectivity...")
+# start_time = time.time()
+# check_and_validate_profile(agol_profile_name)
+# check_and_validate_profile(portal_profile_name)
+# check_local_conn(conn_type='SHARED', dirpath=root_dir)
+#
+# # """Create local connection files and test them"""
+# # create_sde_conn(dirpath=root_dir + "\\Connections\\SDE", conn_name='SCECD', conn_type='SQL_SERVER',
+# #                 auth_type='OPERATING_SYSTEM_AUTH', instance="ARCDB01", database='SCECD')
+# # check_local_conn(conn_type='SQL', dirpath=root_dir + "\\Connections\\SDE\\SCECD.sde")
+# # create_sde_conn(dirpath=root_dir + "\\Connections\\SDE", conn_name='RegionalData', conn_type='SQL_SERVER',
+# #                 auth_type='OPERATING_SYSTEM_AUTH', instance="ARCDB01", database='RegionalData')
+# # check_local_conn(conn_type='SQL', dirpath=root_dir + "\\Connections\\SDE\\RegionalData.sde")
+# end_time = time.time()
+# print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes")
+# print(" ")  # Printing space for legibility of console messages
+#
+#
+# # Step 2: Download a copy of hosted layers that are needed for the locators
+# print("Step 2: Downloading a copy of hosted layers that are needed for the locators...")
+# start_time = time.time()  # Start timing
+# path = os.path.join(root_dir, "Locators\Data")
+# download_files(dpath=path, gdb_name="LocatorData.gdb", layer_name=ssap_name, item_id='ab59956e886f403e8f427c2d675af4c3')
+# download_files(dpath=path, gdb_name="LocatorData.gdb", layer_name=rcl_name, item_id='075860be1be94e8785afd6da1b75944e')
+# end_time = time.time()  # End timing
+# print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes")
+# print(" ")  # Printing space for legibility of console messages
+#
+#
+# # Step 3: Search for and find all relevant locators both in the local file system and the hosting server
+# print("Step 3: Creating/rebuilding locators...")
+# start_time = time.time()  # Start timing
+# path = os.path.join(root_dir, "Locators")
+#
+# '''Call Routing locators. Rebuild individual ones, create composite if needed, and republish composite'''
+# create_individual_loc(layer='RoadCenterlines', locname='StreetAddress_CallRouting', version="V3_0_TO_3_3")
+# create_individual_loc(layer='AddressPoints', locname='PointAddress_CallRouting', version="V3_0_TO_3_3")
+# create_composite_loc(name='Composite_CallRouting', loc_type='PointStreetComposite',
+#                      loc1=path + r'\PointAddress_CallRouting.loc', loc1_role="PointAddress",
+#                      loc2=path + r'\StreetAddress_CallRouting.loc', loc2_role="StreetAddress")
+# publish_locator(profile=portal_profile_name, locname='Composite_CallRouting',
+#                 locdata=path + r'\Composite_CallRouting.loc',
+#                 desc='Composite locator for use in call routing/call plotting applications. '
+#                      'Composed of individual point and street address locators',
+#                 batchsize=1000, sharing='ORG',
+#                 hosted_folder='Locators')
+#
+# '''Standalone batch locators'''
+# create_individual_loc(layer='RoadCenterlines', locname='StreetAddress_Standalone', version="V3_0_TO_3_3")
+# create_individual_loc(layer='AddressPoints', locname='PointAddress_Standalone', version="V3_0_TO_3_3")
+# publish_locator(profile=portal_profile_name, locname='StreetAddress_Standalone',
+#                 locdata=path + r'\StreetAddress_Standalone.loc', desc='Streets-only locator for use in batch geocoding',
+#                 batchsize=5000, sharing='ORG', hosted_folder='Locators')
+# publish_locator(profile=portal_profile_name, locname='PointAddress_Standalone',
+#                 locdata=path + r'\PointAddress_Standalone.loc', desc='Address-only locator for use in batch geocoding',
+#                 batchsize=5000, sharing='ORG', hosted_folder='Locators')
+# end_time = time.time()  # End timing
+# print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes")
+# print(" ")  # Printing space for legibility of console messages
 
 # Next up are:
 # POI_DistanceMarkers
@@ -642,13 +642,14 @@ print("Step 4: Rebuilding and publishing vector tile packages...")
 start_time = time.time()  # Start timing
 path = os.path.join(root_dir, "Radius")
 vtpk_path = os.path.join(path, "VectorTilePackage")
-create_vtpk(proj_path=path, proj_name=f'Radius Dispatch Map.aprx', map_index=0)
+# create_vtpk(proj_path=path, proj_name=f'Radius Dispatch Map.aprx', map_index=0)
+# Note: the itemIDs to replace are the vector tile packages themselves, NOT the hosted layers
 cleanup_local_files(dirpath=vtpk_path, filetype=r'.vtpk', pattern='Version1')
-publish_vtpk(itemid='b19e4bb4281649b5b0dc36bf46710097', vtpk_version=1,
+publish_vtpk(itemid='e21c07f9cf61458ca5042ca2f1bb5c62', vtpk_version=1,
              description='Vector tile package intended to be used WITHOUT imagery')
-create_vtpk(proj_path=path, proj_name=f'Radius Dispatch Map.aprx', map_index=1)
+# create_vtpk(proj_path=path, proj_name=f'Radius Dispatch Map.aprx', map_index=1)
 cleanup_local_files(dirpath=vtpk_path, filetype=r'.vtpk', pattern='Version2')
-publish_vtpk(itemid='a610cf7eda42405399bdfb1bb20fc241', vtpk_version=2,
+publish_vtpk(itemid='8a28604249324c1e88c1456c4aea61eb', vtpk_version=2,
              description='Vector tile package intended to be used WITH imagery')
 end_time = time.time()  # End timing
 print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes")
@@ -658,10 +659,13 @@ print(" ")  # Printing space for legibility of returned text
 # Step 5: Clean up old files locally and in Portal
 print("Step 5: Cleaning up old files locally and in portal...")
 start_time = time.time()  # Start timing
+# Note: Using RegEx and sorting to find old layers to delete in portal. Be careful with RegEx edits.
 portal_file_cleanup(re_pattern=r"Version1_\d{14}", layer_type="Vector Tile Package", role="primary")
-portal_file_cleanup(re_pattern=r"Version1_\d{14}_\d{2}_\d{2}_\d{2}_\d{2}", layer_type="Vector Tile Layer", role="backup")
+portal_file_cleanup(re_pattern=r"Version1_\d{4}_\d{2}_\d{2}_\d{2}_\d{2}", layer_type="Vector Tile Layer",
+                    role="backup")
 portal_file_cleanup(re_pattern=r"Version2_\d{14}", layer_type="Vector Tile Package", role="primary")
-portal_file_cleanup(re_pattern=r"Version2_\d{14}_\d{2}_\d{2}_\d{2}_\d{2}", layer_type="Vector Tile Layer", role="backup")
+portal_file_cleanup(re_pattern=r"Version2_\d{4}_\d{2}_\d{2}_\d{2}_\d{2}", layer_type="Vector Tile Layer",
+                    role="backup")
 print("Done cleaning up old files")
 end_time = time.time()  # End timing
 print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes")
