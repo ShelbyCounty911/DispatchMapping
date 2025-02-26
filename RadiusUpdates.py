@@ -11,6 +11,9 @@ import datetime
 import logging
 import time
 import sys
+import urllib3
+import certifi
+import requests
 
 # Critical parameters. Edit as needed
 root_dir = r"\\10.10.30.59\gis"  # Local directory where locators are saved
@@ -74,6 +77,9 @@ logging.basicConfig(level=logging.ERROR, format="%(asctime)s - %(levelname)s - %
 # Set overwrite env to true
 arcpy.env.overwriteOutput = True
 
+# Set up a pool manager to check SSL certs
+verify_ssl = urllib3.PoolManager(cert_reqs='CERT_REQUIRED', ca_certs=certifi.where())
+
 def ask_yes_no(question):
     """Generic yes or no input function"""
     while True:
@@ -104,44 +110,56 @@ def cleanup_local_files(dirpath, filetype, pattern):
             except Exception as exc:
                 print(f"An error occurred while attempting to delete {file_to_delete}: {exc}")
     else:
-        # print(f"Only 1 file found in {dirpath}. Proceeding...")
         return
 
 
 def check_and_validate_profile(profile):
     """Check if an ArcGIS Online or Portal profile exists and is valid. Creates it if necessary."""
-    # Try to create a GIS object using the profile
+
+    # Check the validity of the profile
     try:
-        gis = GIS(profile=profile)
-        if gis and gis.users.me:
+        gis = GIS(profile=profile, verify_cert=True)
+        if gis.users.me:
             print(f"Successfully connected to '{profile}'. Proceeding...")
             return True
     except Exception as e:
-        print(f"Connection using profile '{profile}' is invalid. Error: {e}. Proceeding with profile creation...")
+        print(f"Error connecting with profile '{profile}': {e}")
 
-    # Prompt for manual credentials if the profile is invalid or not found
-    print(f"Profile '{profile}' not found or is invalid. Please enter credentials to create it.")
-    url = input("Enter URL: ")
+    # If profile is invalid, ask for details to create a new one
+    print(f"Could not verify '{profile}' profile. Proceeding to creation...")
+    url = input("Enter Portal URL: ")
     username = input("Enter username: ")
     password = input("Enter password: ")
 
+    # Check if the portal URL is reachable and has a valid SSL certificate
     try:
-        gis = GIS(url=url, username=username, password=password, profile=profile)
-        if gis and gis.users.me:
+        response = requests.get(url, verify=True)
+        response.raise_for_status()
+        print(f"Successfully connected to '{url}' using TLS. Proceeding...")
+    except requests.exceptions.SSLError:
+        print(f"SSL certificate verification failed for '{url}'")
+    except requests.exceptions.RequestException as exc:
+        print(f"An error occurred while attempting to connect to '{url}': {exc}")
+        return False  # Exit if connection fails
+
+    # Attempt to create and save the profile
+    try:
+        gis = GIS(url=url, username=username, password=password, profile=profile, verify_cert=True)
+        if gis.users.me:
             print(f"Profile '{profile}' created and saved successfully.")
             return True
-        else:
-            print(f"Failed to create profile '{profile}'. Please check your details.")
     except Exception as e:
         print(f"Failed to create profile '{profile}': {e}")
-    return False
+
+    print("Double-check your credentials and try again.")
+    return False  # Return False if everything fails
 
 
 def check_hosted_layer(profile, item_id):
     """Check for the hosted layers that are needed to build geocoders"""
     # Note: 'prof' is included here to allow the user to download any data that lives in portal too
 
-    gis = GIS(profile=profile)  # Load saved profile
+    gis = GIS(profile=profile, verify_cert=True)  # Load saved profile
 
     try:    # Get item based on item id
         item = gis.content.get(item_id)     # Get item based on the item id
@@ -415,7 +433,7 @@ def publish_locator(profile, locname, locdata, desc, batchsize, sharing, hosted_
     # Define paths and connect to portal
     sddraft_path = os.path.join(downloads_dir, locname + ".sddraft")
     sd_path = os.path.join(downloads_dir, locname + ".sd")
-    gis = GIS(profile=profile)
+    gis = GIS(profile=profile, verify_cert=True)
 
     try:    # Attempt to publish locator
         # Step 1: Create a definition draft
@@ -425,7 +443,7 @@ def publish_locator(profile, locname, locdata, desc, batchsize, sharing, hosted_
             max_batch_size=batchsize, suggested_batch_size=batchsize, overwrite_existing_service=True)
         # Step 2: Stage and upload the service definition
         arcpy.server.StageService(sddraft_path, sd_path)
-        arcpy.UploadServiceDefinition_server(in_sd_file=sd_path, in_server=enterprise_url + '/server')
+        arcpy.UploadServiceDefinition_server(in_sd_file=sd_path, in_server="HOSTING_SERVER")
     except Exception as exc:
         arcpy.AddError(f"An error occurred while trying to upload service definition. {exc}")
         return None
@@ -490,7 +508,7 @@ def publish_vtpk(itemid, vtpk_version, description):
     """Publish vector tile packages and replace existing hosted tile layers to preserve ItemIDs"""
     # Connect to portal using a saved profile and set static params
     prof = 'portal'  # Could be made an argument if needed
-    gis = GIS(profile=prof)
+    gis = GIS(profile=prof, verify_cert=True)
     date_time = datetime.datetime.now().strftime("%Y%m%d%H%M%S")  # Attached to svc name to avoid duplicate issues
     dirpath = r'\\10.10.30.59\gis\Radius\VectorTilePackage'  # Could be made an argument if needed
     pattern = re.compile(pattern=f"Version{vtpk_version}", flags=re.IGNORECASE)  # Example: "Version1"
@@ -546,7 +564,7 @@ def publish_vtpk(itemid, vtpk_version, description):
 def portal_file_cleanup(re_pattern, layer_type, role):
     """Function specifically built to clean up old vector tile packages from Portal"""
     # Connect to portal and list all services based on layer type
-    gis = GIS(profile='portal')     # Could be made into an argument if needing to use this function for AGOL
+    gis = GIS(profile='portal', verify_cert=True)
     results = gis.content.search(query="*", item_type=layer_type, max_items=100)
 
     # Filter results using regex and sort by title in descending order
@@ -568,66 +586,66 @@ def portal_file_cleanup(re_pattern, layer_type, role):
             print(f"Error deleting item {item.title}: {e}")
 
 
-# # Step 1: Verify that both the ArcGIS Online and Portal profiles exist and can validate correctly
-# print("Step 1: Validating connectivity...")
-# start_time = time.time()
-# check_and_validate_profile(agol_profile_name)
-# check_and_validate_profile(portal_profile_name)
-# check_local_conn(conn_type='SHARED', dirpath=root_dir)
-#
-# # """Create local connection files and test them"""
-# # create_sde_conn(dirpath=root_dir + "\\Connections\\SDE", conn_name='SCECD', conn_type='SQL_SERVER',
-# #                 auth_type='OPERATING_SYSTEM_AUTH', instance="ARCDB01", database='SCECD')
-# # check_local_conn(conn_type='SQL', dirpath=root_dir + "\\Connections\\SDE\\SCECD.sde")
-# # create_sde_conn(dirpath=root_dir + "\\Connections\\SDE", conn_name='RegionalData', conn_type='SQL_SERVER',
-# #                 auth_type='OPERATING_SYSTEM_AUTH', instance="ARCDB01", database='RegionalData')
-# # check_local_conn(conn_type='SQL', dirpath=root_dir + "\\Connections\\SDE\\RegionalData.sde")
-# end_time = time.time()
-# print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes")
-# print(" ")  # Printing space for legibility of console messages
-#
-#
-# # Step 2: Download a copy of hosted layers that are needed for the locators
-# print("Step 2: Downloading a copy of hosted layers that are needed for the locators...")
-# start_time = time.time()  # Start timing
-# path = os.path.join(root_dir, "Locators\Data")
-# download_files(dpath=path, gdb_name="LocatorData.gdb", layer_name=ssap_name, item_id='ab59956e886f403e8f427c2d675af4c3')
-# download_files(dpath=path, gdb_name="LocatorData.gdb", layer_name=rcl_name, item_id='075860be1be94e8785afd6da1b75944e')
-# end_time = time.time()  # End timing
-# print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes")
-# print(" ")  # Printing space for legibility of console messages
-#
-#
-# # Step 3: Search for and find all relevant locators both in the local file system and the hosting server
-# print("Step 3: Creating/rebuilding locators...")
-# start_time = time.time()  # Start timing
-# path = os.path.join(root_dir, "Locators")
-#
-# '''Call Routing locators. Rebuild individual ones, create composite if needed, and republish composite'''
-# create_individual_loc(layer='RoadCenterlines', locname='StreetAddress_CallRouting', version="V3_0_TO_3_3")
-# create_individual_loc(layer='AddressPoints', locname='PointAddress_CallRouting', version="V3_0_TO_3_3")
-# create_composite_loc(name='Composite_CallRouting', loc_type='PointStreetComposite',
-#                      loc1=path + r'\PointAddress_CallRouting.loc', loc1_role="PointAddress",
-#                      loc2=path + r'\StreetAddress_CallRouting.loc', loc2_role="StreetAddress")
-# publish_locator(profile=portal_profile_name, locname='Composite_CallRouting',
-#                 locdata=path + r'\Composite_CallRouting.loc',
-#                 desc='Composite locator for use in call routing/call plotting applications. '
-#                      'Composed of individual point and street address locators',
-#                 batchsize=1000, sharing='ORG',
-#                 hosted_folder='Locators')
-#
-# '''Standalone batch locators'''
-# create_individual_loc(layer='RoadCenterlines', locname='StreetAddress_Standalone', version="V3_0_TO_3_3")
-# create_individual_loc(layer='AddressPoints', locname='PointAddress_Standalone', version="V3_0_TO_3_3")
-# publish_locator(profile=portal_profile_name, locname='StreetAddress_Standalone',
-#                 locdata=path + r'\StreetAddress_Standalone.loc', desc='Streets-only locator for use in batch geocoding',
-#                 batchsize=5000, sharing='ORG', hosted_folder='Locators')
-# publish_locator(profile=portal_profile_name, locname='PointAddress_Standalone',
-#                 locdata=path + r'\PointAddress_Standalone.loc', desc='Address-only locator for use in batch geocoding',
-#                 batchsize=5000, sharing='ORG', hosted_folder='Locators')
-# end_time = time.time()  # End timing
-# print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes")
-# print(" ")  # Printing space for legibility of console messages
+# Step 1: Verify that both the ArcGIS Online and Portal profiles exist and can validate correctly
+print("Step 1: Validating connectivity...")
+start_time = time.time()
+check_and_validate_profile(agol_profile_name)
+check_and_validate_profile(portal_profile_name)
+check_local_conn(conn_type='SHARED', dirpath=root_dir)
+
+# """Create local connection files and test them"""
+# create_sde_conn(dirpath=root_dir + "\\Connections\\SDE", conn_name='SCECD', conn_type='SQL_SERVER',
+#                 auth_type='OPERATING_SYSTEM_AUTH', instance="ARCDB01", database='SCECD')
+# check_local_conn(conn_type='SQL', dirpath=root_dir + "\\Connections\\SDE\\SCECD.sde")
+# create_sde_conn(dirpath=root_dir + "\\Connections\\SDE", conn_name='RegionalData', conn_type='SQL_SERVER',
+#                 auth_type='OPERATING_SYSTEM_AUTH', instance="ARCDB01", database='RegionalData')
+# check_local_conn(conn_type='SQL', dirpath=root_dir + "\\Connections\\SDE\\RegionalData.sde")
+end_time = time.time()
+print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes")
+print(" ")  # Printing space for legibility of console messages
+
+
+# Step 2: Download a copy of hosted layers that are needed for the locators
+print("Step 2: Downloading a copy of hosted layers that are needed for the locators...")
+start_time = time.time()  # Start timing
+path = os.path.join(root_dir, "Locators\Data")
+download_files(dpath=path, gdb_name="LocatorData.gdb", layer_name=ssap_name, item_id='ab59956e886f403e8f427c2d675af4c3')
+download_files(dpath=path, gdb_name="LocatorData.gdb", layer_name=rcl_name, item_id='075860be1be94e8785afd6da1b75944e')
+end_time = time.time()  # End timing
+print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes")
+print(" ")  # Printing space for legibility of console messages
+
+
+# Step 3: Search for and find all relevant locators both in the local file system and the hosting server
+print("Step 3: Creating/rebuilding locators...")
+start_time = time.time()  # Start timing
+path = os.path.join(root_dir, "Locators")
+
+'''Call Routing locators. Rebuild individual ones, create composite if needed, and republish composite'''
+create_individual_loc(layer='RoadCenterlines', locname='StreetAddress_CallRouting', version="V3_0_TO_3_3")
+create_individual_loc(layer='AddressPoints', locname='PointAddress_CallRouting', version="V3_0_TO_3_3")
+create_composite_loc(name='Composite_CallRouting', loc_type='PointStreetComposite',
+                     loc1=path + r'\PointAddress_CallRouting.loc', loc1_role="PointAddress",
+                     loc2=path + r'\StreetAddress_CallRouting.loc', loc2_role="StreetAddress")
+publish_locator(profile=portal_profile_name, locname='Composite_CallRouting',
+                locdata=path + r'\Composite_CallRouting.loc',
+                desc='Composite locator for use in call routing/call plotting applications. '
+                     'Composed of individual point and street address locators',
+                batchsize=1000, sharing='ORG',
+                hosted_folder='Locators')
+
+'''Standalone batch locators'''
+create_individual_loc(layer='RoadCenterlines', locname='StreetAddress_Standalone', version="V3_0_TO_3_3")
+create_individual_loc(layer='AddressPoints', locname='PointAddress_Standalone', version="V3_0_TO_3_3")
+publish_locator(profile=portal_profile_name, locname='StreetAddress_Standalone',
+                locdata=path + r'\StreetAddress_Standalone.loc', desc='Streets-only locator for use in batch geocoding',
+                batchsize=5000, sharing='ORG', hosted_folder='Locators')
+publish_locator(profile=portal_profile_name, locname='PointAddress_Standalone',
+                locdata=path + r'\PointAddress_Standalone.loc', desc='Address-only locator for use in batch geocoding',
+                batchsize=5000, sharing='ORG', hosted_folder='Locators')
+end_time = time.time()  # End timing
+print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes")
+print(" ")  # Printing space for legibility of console messages
 
 # Next up are:
 # POI_DistanceMarkers
