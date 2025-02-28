@@ -11,9 +11,6 @@ import datetime
 import logging
 import time
 import sys
-import urllib3
-import certifi
-import requests
 
 # Critical parameters. Edit as needed
 root_dir = r"\\10.10.30.59\gis"  # Local directory where locators are saved
@@ -77,9 +74,6 @@ logging.basicConfig(level=logging.ERROR, format="%(asctime)s - %(levelname)s - %
 # Set overwrite env to true
 arcpy.env.overwriteOutput = True
 
-# Set up a pool manager to check SSL certs
-verify_ssl = urllib3.PoolManager(cert_reqs='CERT_REQUIRED', ca_certs=certifi.where())
-
 def ask_yes_no(question):
     """Generic yes or no input function"""
     while True:
@@ -110,56 +104,44 @@ def cleanup_local_files(dirpath, filetype, pattern):
             except Exception as exc:
                 print(f"An error occurred while attempting to delete {file_to_delete}: {exc}")
     else:
+        # print(f"Only 1 file found in {dirpath}. Proceeding...")
         return
 
 
 def check_and_validate_profile(profile):
     """Check if an ArcGIS Online or Portal profile exists and is valid. Creates it if necessary."""
-
-    # Check the validity of the profile
+    # Try to create a GIS object using the profile
     try:
-        gis = GIS(profile=profile, verify_cert=True)
-        if gis.users.me:
+        gis = GIS(profile=profile, verify_cert=False)
+        if gis and gis.users.me:
             print(f"Successfully connected to '{profile}'. Proceeding...")
             return True
     except Exception as e:
-        print(f"Error connecting with profile '{profile}': {e}")
+        print(f"Connection using profile '{profile}' is invalid. Error: {e}. Proceeding with profile creation...")
 
-    # If profile is invalid, ask for details to create a new one
-    print(f"Could not verify '{profile}' profile. Proceeding to creation...")
-    url = input("Enter Portal URL: ")
+    # Prompt for manual credentials if the profile is invalid or not found
+    print(f"Profile '{profile}' not found or is invalid. Please enter credentials to create it.")
+    url = input("Enter URL: ")
     username = input("Enter username: ")
     password = input("Enter password: ")
 
-    # Check if the portal URL is reachable and has a valid SSL certificate
     try:
-        response = requests.get(url, verify=True)
-        response.raise_for_status()
-        print(f"Successfully connected to '{url}' using TLS. Proceeding...")
-    except requests.exceptions.SSLError:
-        print(f"SSL certificate verification failed for '{url}'")
-    except requests.exceptions.RequestException as exc:
-        print(f"An error occurred while attempting to connect to '{url}': {exc}")
-        return False  # Exit if connection fails
-
-    # Attempt to create and save the profile
-    try:
-        gis = GIS(url=url, username=username, password=password, profile=profile, verify_cert=True)
-        if gis.users.me:
+        gis = GIS(url=url, username=username, password=password, profile=profile, verify_cert=False)
+        if gis and gis.users.me:
             print(f"Profile '{profile}' created and saved successfully.")
             return True
+        else:
+            print(f"Failed to create profile '{profile}'. Please check your details.")
     except Exception as e:
         print(f"Failed to create profile '{profile}': {e}")
-
-    print("Double-check your credentials and try again.")
-    return False  # Return False if everything fails
+    return False
 
 
 def check_hosted_layer(profile, item_id):
     """Check for the hosted layers that are needed to build geocoders"""
     # Note: 'prof' is included here to allow the user to download any data that lives in portal too
 
-    gis = GIS(profile=profile, verify_cert=True)  # Load saved profile
+    gis = GIS(profile=profile, verify_cert=False)  # Load saved profile
 
     try:    # Get item based on item id
         item = gis.content.get(item_id)     # Get item based on the item id
@@ -433,7 +415,7 @@ def publish_locator(profile, locname, locdata, desc, batchsize, sharing, hosted_
     # Define paths and connect to portal
     sddraft_path = os.path.join(downloads_dir, locname + ".sddraft")
     sd_path = os.path.join(downloads_dir, locname + ".sd")
-    gis = GIS(profile=profile, verify_cert=True)
+    gis = GIS(profile=profile, verify_cert=False)
 
     try:    # Attempt to publish locator
         # Step 1: Create a definition draft
@@ -443,7 +425,7 @@ def publish_locator(profile, locname, locdata, desc, batchsize, sharing, hosted_
             max_batch_size=batchsize, suggested_batch_size=batchsize, overwrite_existing_service=True)
         # Step 2: Stage and upload the service definition
         arcpy.server.StageService(sddraft_path, sd_path)
-        arcpy.UploadServiceDefinition_server(in_sd_file=sd_path, in_server="HOSTING_SERVER")
+        arcpy.UploadServiceDefinition_server(in_sd_file=sd_path, in_server=enterprise_url + '/server')
     except Exception as exc:
         arcpy.AddError(f"An error occurred while trying to upload service definition. {exc}")
         return None
@@ -508,7 +490,7 @@ def publish_vtpk(itemid, vtpk_version, description):
     """Publish vector tile packages and replace existing hosted tile layers to preserve ItemIDs"""
     # Connect to portal using a saved profile and set static params
     prof = 'portal'  # Could be made an argument if needed
-    gis = GIS(profile=prof, verify_cert=True)
+    gis = GIS(profile=prof, verify_cert=False)
     date_time = datetime.datetime.now().strftime("%Y%m%d%H%M%S")  # Attached to svc name to avoid duplicate issues
     dirpath = r'\\10.10.30.59\gis\Radius\VectorTilePackage'  # Could be made an argument if needed
     pattern = re.compile(pattern=f"Version{vtpk_version}", flags=re.IGNORECASE)  # Example: "Version1"
@@ -564,7 +546,7 @@ def publish_vtpk(itemid, vtpk_version, description):
 def portal_file_cleanup(re_pattern, layer_type, role):
     """Function specifically built to clean up old vector tile packages from Portal"""
     # Connect to portal and list all services based on layer type
-    gis = GIS(profile='portal', verify_cert=True)
+    gis = GIS(profile='portal', verify_cert=False)     # Could be made into an argument if needing to use this function for AGOL
     results = gis.content.search(query="*", item_type=layer_type, max_items=100)
 
     # Filter results using regex and sort by title in descending order
@@ -662,10 +644,10 @@ path = os.path.join(root_dir, "Radius")
 vtpk_path = os.path.join(path, "VectorTilePackage")
 # create_vtpk(proj_path=path, proj_name=f'Radius Dispatch Map.aprx', map_index=0)
 # Note: the itemIDs to replace are the vector tile packages themselves, NOT the hosted layers
-cleanup_local_files(dirpath=vtpk_path, filetype=r'.vtpk', pattern='Version1')
-publish_vtpk(itemid='e21c07f9cf61458ca5042ca2f1bb5c62', vtpk_version=1,
-             description='Vector tile package intended to be used WITHOUT imagery')
-# create_vtpk(proj_path=path, proj_name=f'Radius Dispatch Map.aprx', map_index=1)
+# cleanup_local_files(dirpath=vtpk_path, filetype=r'.vtpk', pattern='Version1')
+# publish_vtpk(itemid='e21c07f9cf61458ca5042ca2f1bb5c62', vtpk_version=1,
+#              description='Vector tile package intended to be used WITHOUT imagery')
+create_vtpk(proj_path=path, proj_name=f'Radius Dispatch Map.aprx', map_index=1)
 cleanup_local_files(dirpath=vtpk_path, filetype=r'.vtpk', pattern='Version2')
 publish_vtpk(itemid='8a28604249324c1e88c1456c4aea61eb', vtpk_version=2,
              description='Vector tile package intended to be used WITH imagery')
@@ -678,12 +660,10 @@ print(" ")  # Printing space for legibility of returned text
 print("Step 5: Cleaning up old files locally and in portal...")
 start_time = time.time()  # Start timing
 # Note: Using RegEx and sorting to find old layers to delete in portal. Be careful with RegEx edits.
-portal_file_cleanup(re_pattern=r"Version1_\d{14}", layer_type="Vector Tile Package", role="primary")
-portal_file_cleanup(re_pattern=r"Version1_\d{4}_\d{2}_\d{2}_\d{2}_\d{2}", layer_type="Vector Tile Layer",
-                    role="backup")
+# portal_file_cleanup(re_pattern=r"Version1_\d{14}", layer_type="Vector Tile Package", role="primary")
+# portal_file_cleanup(re_pattern=r"Version1_\d{4}_\d{2}_\d{2}_\d{2}_\d{2}", layer_type="Vector Tile Layer", role="backup")
 portal_file_cleanup(re_pattern=r"Version2_\d{14}", layer_type="Vector Tile Package", role="primary")
-portal_file_cleanup(re_pattern=r"Version2_\d{4}_\d{2}_\d{2}_\d{2}_\d{2}", layer_type="Vector Tile Layer",
-                    role="backup")
+portal_file_cleanup(re_pattern=r"Version2_\d{4}_\d{2}_\d{2}_\d{2}_\d{2}", layer_type="Vector Tile Layer", role="backup")
 print("Done cleaning up old files")
 end_time = time.time()  # End timing
 print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes")
