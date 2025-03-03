@@ -10,7 +10,6 @@ import arcpy
 import datetime
 import logging
 import time
-import sys
 
 # Critical parameters. Edit as needed
 root_dir = r"\\10.10.30.59\gis"  # Local directory where locators are saved
@@ -155,41 +154,13 @@ def check_hosted_layer(profile, item_id):
         print(f"An error occurred: {e}")
 
 
-def create_sde_conn(dirpath, conn_name, conn_type, auth_type, instance, database):
-    """Create SDE Connection"""
-    arcpy.CreateDatabaseConnection_management(
-        out_folder_path=dirpath,
-        out_name=conn_name,
-        database_platform=conn_type,    # Note: if using Oracle, also use the 'schema' arg here
-        instance=instance,
-        account_authentication=auth_type,
-        username=input("Enter username: ") if auth_type == 'DATABASE' else "",  # OSAuth does not need a username
-        password=input("Enter password: ") if auth_type == 'DATABASE' else "",  # OSAuth does not need a password
-        save_user_pass='SAVE_USERNAME',
-        database=database,
-        version_type='BRANCH',          # Sets version to DEFAULT. Set version = '<Version name>' if needed
-    )
-
-
 def check_local_conn(conn_type, dirpath):
     """Check connectivity of local layers like SQL and shared folders"""
     # Standardize connection type
     conn_type = conn_type.upper()
 
     # Verify connections
-    if conn_type == 'SQL':
-        try:
-            arcpy.env.workspace = dirpath
-            datasets = arcpy.ListDatasets()
-            if datasets is not None:
-                print(f"Connection to SQL using '{dirpath}' is valid")
-                return True
-            else:
-                raise ValueError(f"Could not connect to '{dirpath}'. "
-                                 f"This connection is required for vector tile package creation.")
-        except Exception as e:
-            print(f"Error connecting to SQL: {e}")
-    elif conn_type in ['SHARED', 'SHARED_FOLDER', 'SHARED_DIR', 'FOLDER', 'DIR']:
+    if conn_type in ['SHARED', 'SHARED_FOLDER', 'SHARED_DIR', 'FOLDER', 'DIR']:
         try:
             if os.listdir(dirpath):
                 print(f"Connection to shared directory '{dirpath}' is valid")
@@ -199,8 +170,8 @@ def check_local_conn(conn_type, dirpath):
                                  f"Verify connectivity and try again.")
         except Exception as e:
             print(f"Error accessing shared directory: {e}")
-    print("Exiting...")
-    sys.exit(1)
+    else:
+        print(f"{conn_type} is not a valid connection type. If intended, add it to the list in 'check_local_conn'")
 
 
 def download_files(dpath, gdb_name, layer_name, item_id):
@@ -574,14 +545,6 @@ start_time = time.time()
 check_and_validate_profile(agol_profile_name)
 check_and_validate_profile(portal_profile_name)
 check_local_conn(conn_type='SHARED', dirpath=root_dir)
-
-# """Create local connection files and test them"""
-# create_sde_conn(dirpath=root_dir + "\\Connections\\SDE", conn_name='SCECD', conn_type='SQL_SERVER',
-#                 auth_type='OPERATING_SYSTEM_AUTH', instance="ARCDB01", database='SCECD')
-# check_local_conn(conn_type='SQL', dirpath=root_dir + "\\Connections\\SDE\\SCECD.sde")
-# create_sde_conn(dirpath=root_dir + "\\Connections\\SDE", conn_name='RegionalData', conn_type='SQL_SERVER',
-#                 auth_type='OPERATING_SYSTEM_AUTH', instance="ARCDB01", database='RegionalData')
-# check_local_conn(conn_type='SQL', dirpath=root_dir + "\\Connections\\SDE\\RegionalData.sde")
 end_time = time.time()
 print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes")
 print(" ")  # Printing space for legibility of console messages
