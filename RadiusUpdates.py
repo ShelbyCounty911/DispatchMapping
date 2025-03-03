@@ -111,7 +111,7 @@ def check_and_validate_profile(profile):
     """Check if an ArcGIS Online or Portal profile exists and is valid. Creates it if necessary."""
     # Try to create a GIS object using the profile
     try:
-        gis = GIS(profile=profile, verify_cert=False)
+        gis = GIS(profile=profile, verify_cert=True)
         if gis and gis.users.me:
             print(f"Successfully connected to '{profile}'. Proceeding...")
             return True
@@ -125,7 +125,7 @@ def check_and_validate_profile(profile):
     password = input("Enter password: ")
 
     try:
-        gis = GIS(url=url, username=username, password=password, profile=profile, verify_cert=False)
+        gis = GIS(url=url, username=username, password=password, profile=profile, verify_cert=True)
         if gis and gis.users.me:
             print(f"Profile '{profile}' created and saved successfully.")
             return True
@@ -140,7 +140,7 @@ def check_hosted_layer(profile, item_id):
     """Check for the hosted layers that are needed to build geocoders"""
     # Note: 'prof' is included here to allow the user to download any data that lives in portal too
 
-    gis = GIS(profile=profile, verify_cert=False)  # Load saved profile
+    gis = GIS(profile=profile, verify_cert=True)  # Load saved profile
 
     try:    # Get item based on item id
         item = gis.content.get(item_id)     # Get item based on the item id
@@ -386,7 +386,7 @@ def publish_locator(profile, locname, locdata, desc, batchsize, sharing, hosted_
     # Define paths and connect to portal
     sddraft_path = os.path.join(downloads_dir, locname + ".sddraft")
     sd_path = os.path.join(downloads_dir, locname + ".sd")
-    gis = GIS(profile=profile, verify_cert=False)
+    gis = GIS(profile=profile, verify_cert=True)
 
     try:    # Attempt to publish locator
         # Step 1: Create a definition draft
@@ -461,7 +461,7 @@ def publish_vtpk(itemid, vtpk_version, description):
     """Publish vector tile packages and replace existing hosted tile layers to preserve ItemIDs"""
     # Connect to portal using a saved profile and set static params
     prof = 'portal'  # Could be made an argument if needed
-    gis = GIS(profile=prof, verify_cert=False)
+    gis = GIS(profile=prof, verify_cert=True)
     date_time = datetime.datetime.now().strftime("%Y%m%d%H%M%S")  # Attached to svc name to avoid duplicate issues
     dirpath = r'\\10.10.30.59\gis\Radius\VectorTilePackage'  # Could be made an argument if needed
     pattern = re.compile(pattern=f"Version{vtpk_version}", flags=re.IGNORECASE)  # Example: "Version1"
@@ -517,7 +517,7 @@ def publish_vtpk(itemid, vtpk_version, description):
 def portal_file_cleanup(re_pattern, layer_type, role):
     """Function specifically built to clean up old vector tile packages from Portal"""
     # Connect to portal and list all services based on layer type
-    gis = GIS(profile='portal', verify_cert=False)     # Could be made into an argument if needing to use this function for AGOL
+    gis = GIS(profile='portal', verify_cert=True)     # Could be made into an argument if needing to use this function for AGOL
     results = gis.content.search(query="*", item_type=layer_type, max_items=100)
 
     # Filter results using regex and sort by title in descending order
