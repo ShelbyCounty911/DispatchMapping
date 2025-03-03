@@ -642,15 +642,18 @@ print("Step 4: Rebuilding and publishing vector tile packages...")
 start_time = time.time()  # Start timing
 path = os.path.join(root_dir, "Radius")
 vtpk_path = os.path.join(path, "VectorTilePackage")
-# create_vtpk(proj_path=path, proj_name=f'Radius Dispatch Map.aprx', map_index=0)
+
 # Note: the itemIDs to replace are the vector tile packages themselves, NOT the hosted layers
-# cleanup_local_files(dirpath=vtpk_path, filetype=r'.vtpk', pattern='Version1')
-# publish_vtpk(itemid='e21c07f9cf61458ca5042ca2f1bb5c62', vtpk_version=1,
-#              description='Vector tile package intended to be used WITHOUT imagery')
+create_vtpk(proj_path=path, proj_name=f'Radius Dispatch Map.aprx', map_index=0)
+cleanup_local_files(dirpath=vtpk_path, filetype=r'.vtpk', pattern='Version1')
+publish_vtpk(itemid='e21c07f9cf61458ca5042ca2f1bb5c62', vtpk_version=1,
+             description='Vector tile package intended to be used WITHOUT imagery')
+
 create_vtpk(proj_path=path, proj_name=f'Radius Dispatch Map.aprx', map_index=1)
 cleanup_local_files(dirpath=vtpk_path, filetype=r'.vtpk', pattern='Version2')
 publish_vtpk(itemid='8a28604249324c1e88c1456c4aea61eb', vtpk_version=2,
              description='Vector tile package intended to be used WITH imagery')
+
 end_time = time.time()  # End timing
 print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes")
 print(" ")  # Printing space for legibility of returned text
@@ -660,8 +663,8 @@ print(" ")  # Printing space for legibility of returned text
 print("Step 5: Cleaning up old files locally and in portal...")
 start_time = time.time()  # Start timing
 # Note: Using RegEx and sorting to find old layers to delete in portal. Be careful with RegEx edits.
-# portal_file_cleanup(re_pattern=r"Version1_\d{14}", layer_type="Vector Tile Package", role="primary")
-# portal_file_cleanup(re_pattern=r"Version1_\d{4}_\d{2}_\d{2}_\d{2}_\d{2}", layer_type="Vector Tile Layer", role="backup")
+portal_file_cleanup(re_pattern=r"Version1_\d{14}", layer_type="Vector Tile Package", role="primary")
+portal_file_cleanup(re_pattern=r"Version1_\d{4}_\d{2}_\d{2}_\d{2}_\d{2}", layer_type="Vector Tile Layer", role="backup")
 portal_file_cleanup(re_pattern=r"Version2_\d{14}", layer_type="Vector Tile Package", role="primary")
 portal_file_cleanup(re_pattern=r"Version2_\d{4}_\d{2}_\d{2}_\d{2}_\d{2}", layer_type="Vector Tile Layer", role="backup")
 print("Done cleaning up old files")
