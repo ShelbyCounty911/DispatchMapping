@@ -284,8 +284,8 @@ def create_individual_loc(layer, locname, version):
         print("Exiting tool...")
         return
 
+    # Create a new locator if it doesn't already exist
     try:
-        # Create a new locator if it doesn't already exist
         if loc is None:
             loc = os.path.join(folder, f"{locname}.loc")
             print(f"Using default location of '{folder}' for new '{locname}' locator")
@@ -307,7 +307,6 @@ def create_individual_loc(layer, locname, version):
                     print("Note: The locator being open in a Pro project would cause a lock & return this error.")
                     os.remove(loc)  # If yes, remove the existing .loc
                     os.remove(str(loz))  # ...and the .loz
-
                     # And create it again
                     arcpy.geocoding.CreateLocator(
                         country_code="USA",
@@ -324,61 +323,65 @@ def create_individual_loc(layer, locname, version):
         print(f"ArcPy error: {arcpy.GetMessages(2)}")
 
 
-def create_composite_loc(name, loc_type, loc1, loc1_role, loc2, loc2_role):
-    """Create composite locators"""
-    # Set field mapping for expected scenarios. Some degree of hardcoding is unfortunately necessary here
-    point_street_composite = [f'Address "Address or Place" true true false 100 Text 0 0,First,#,'
-                            f'{loc1},Address,0,99,{loc2},Address,0,99;'
-                            f'Address2 "Address2" true true false 100 Text 0 0,First,#,'
-                            f'{loc1},Address2,0,99,{loc2},Address2,0,99;'
-                            f'Address3 "Address3" true true false 100 Text 0 0,First,#,'
-                            f'{loc1},Address3,0,99,{loc2},Address3,0,99;'
-                            f'Neighborhood "Neighborhood" true true false 50 Text 0 0,First,#,'
-                            f'{loc1},Neighborhood,0,49,{loc2},Neighborhood,0,49;'
-                            f'City "City" true true false 50 Text 0 0,First,#,'
-                            f'{loc1},City,0,49,{loc2},City,0,49;'
-                            f'Subregion "County" true true false 25 Text 0 0,First,#,'
-                            f'{loc1},Subregion,0,49,{loc2},Subregion,0,49;'
-                            f'Region "State" true true false 25 Text 0 0,First,#,'
-                            f'{loc1},Region,0,49,{loc2},Region,0,49;'
-                            f'Postal "ZIP" true true false 5 Text 0 0,First,#,'
-                            f'{loc1},Postal,0,19,{loc2},Postal,0,19;'
-                            f'PostalExt "ZIP4" true true false 4 Text 0 0,First,#,'
-                            f'{loc1},PostalExt,0,19,{loc2},PostalExt,0,19;'
-                            f'CountryCode "Country" true true false 5 Text 0 0,First,#,'
-                            f'{loc1},CountryCode,0,99,{loc2},CountryCode,0,99']
-    poi_composite = ['pending']
+def create_composite_loc(name, input_locs):
+    """Create composite address locator from a list of individual locators"""
 
-    # Check whether the locator already exists in the default locator folder. Create it if not
-    composite_loc_path = os.path.join(root_dir, "Locators", name + ".loc")
+    # Make sure that the input locators exist before proceeding
+    for loc in input_locs:
+        if not os.path.exists(loc):
+            raise FileNotFoundError(f"Missing locator: {loc}")
+
+    # Format list of locators properly
+    in_address_locators = []
+    for loc in input_locs:
+        base_name = os.path.basename(loc)   # Obtain the basename ("FileName.ext")
+        ref_name, _ = os.path.splitext(base_name)  # Remove the extension
+        in_address_locators.append(f"{loc} {ref_name}") # IMPORTANT: ref_name has a character limit of 14
+
+    # Define the field mapping. Consider making this an argument if needing to customize it
+    address_field_mapping = [
+        ("Address", 99, 100),
+        ("Address2", 99, 100),
+        ("Address3", 99, 100),
+        ("Neighborhood", 49, 50),
+        ("City", 49, 50),
+        ("Subregion", 49, 25),  # Alias of "County"
+        ("Region", 49, 25), # Alias of "State"
+        ("Postal", 19, 5),
+        ("PostalExt", 19, 4),
+        ("CountryCode", 99, 5)]
+
+    # Set up the final field mapping
+    field_map_parts = []
+    for field_name, field_len, field_display_len in address_field_mapping:
+        alias = "County" if field_name == "Subregion" else field_name
+        header = f'{field_name} "{alias}" true true false {field_display_len} Text 0 0,First,#'
+
+        # Append all locators for this field in one line
+        field_sources = ','.join(f"{locator},{field_name},0,{field_len}" for locator in input_locs)
+        field_map_parts.append(f"{header},{field_sources};")
+    field_mapping = ''.join(field_map_parts).rstrip(';')
+
+    # Create the composite if it does not already exist. Skip otherwise
+    composite_loc_path = os.path.join(root_dir, "Locators", f"{name}.loc")
     if os.path.exists(composite_loc_path):
-        print(f"{composite_loc_path} already exists. Proceeding...")
-        return composite_loc_path
+        print(f"{composite_loc_path} already exists. Skipping...")
+        return
+    if len(input_locs) < 2:
+        print(f"At least two locators are required to create a composite locator. Yet {len(input_locs)} was provided"
+              f"Exiting...")
+        exit()
     else:
-        # Determine field mapping based on locator type
-        if loc_type == "PointStreetComposite":
-            field_mapping = "; ".join(point_street_composite)  # Necessary because Esri requires this as single string
-        elif loc_type == "PoiComposite":
-            field_mapping = "; ".join(poi_composite)  # Necessary because Esri requires this as a single string
-        else:
-            print(f"Expecting 'PointStreetComposite' or 'PoiComposite', but {loc_type} was passed instead. "
-                  f"Note: These values are used to determine which kind of composite to create")
-            field_mapping = None
-
-        # Attempt to create a composite locator from scratch
-        if field_mapping is not None:
-            try:
-                arcpy.geocoding.CreateCompositeAddressLocator(
-                    in_address_locators=f"{loc1} {loc1_role}; {loc2} {loc2_role}",
-                    in_field_map=field_mapping,
-                    out_composite_address_locator=composite_loc_path)
-                print(f"Successfully created {composite_loc_path}")
-                return composite_loc_path
-            except Exception as exc:
-                arcpy.AddError(f"An unexpected error occurred: {exc}")
-        else:
-            print(f"Failed to create composite '{name}' composite locator. Exiting tool...")
-            return None
+        try:
+            in_address_locators_str = ';'.join(in_address_locators).strip(';')
+            print(in_address_locators_str)
+            arcpy.geocoding.CreateCompositeAddressLocator(
+                in_address_locators=in_address_locators_str,
+                in_field_map=field_mapping,
+                out_composite_address_locator=composite_loc_path)
+            print(f"Successfully created {composite_loc_path}")
+        except Exception as exc:
+            arcpy.AddError(f"An unexpected error occurred: {exc}")
 
 
 def publish_locator(profile, locname, locdata, desc, batchsize, sharing, hosted_folder):
@@ -564,14 +567,13 @@ print(" ")  # Printing space for legibility of console messages
 # Step 3: Search for and find all relevant locators both in the local file system and the hosting server
 print("Step 3: Creating/rebuilding locators...")
 start_time = time.time()  # Start timing
-path = os.path.join(root_dir, "Locators")
+locator_path = os.path.join(root_dir, "Locators")
 
 '''Call Routing locators. Rebuild individual ones, create composite if needed, and republish composite'''
-create_individual_loc(layer='RoadCenterlines', locname='StreetAddress_CallRouting', version="V3_0_TO_3_3")
-create_individual_loc(layer='AddressPoints', locname='PointAddress_CallRouting', version="V3_0_TO_3_3")
-create_composite_loc(name='Composite_CallRouting', loc_type='PointStreetComposite',
-                     loc1=path + r'\PointAddress_CallRouting.loc', loc1_role="PointAddress",
-                     loc2=path + r'\StreetAddress_CallRouting.loc', loc2_role="StreetAddress")
+create_individual_loc(layer='AddressPoints', locname='PointAddress_CallRouting', version="CURRENT_VERSION")
+create_individual_loc(layer='RoadCenterlines', locname='StreetAddress_CallRouting', version="CURRENT_VERSION")
+create_composite_loc(name='Composite_CallRouting', input_locs=[os.path.join(locator_path, "PtAddress_CR"),
+                                                               os.path.join(locator_path, "StAddress_CR")])
 publish_locator(profile=portal_profile_name, locname='Composite_CallRouting',
                 locdata=path + r'\Composite_CallRouting.loc',
                 desc='Composite locator for use in call routing/call plotting applications. '
@@ -588,16 +590,25 @@ publish_locator(profile=portal_profile_name, locname='StreetAddress_Standalone',
 publish_locator(profile=portal_profile_name, locname='PointAddress_Standalone',
                 locdata=path + r'\PointAddress_Standalone.loc', desc='Address-only locator for use in batch geocoding',
                 batchsize=5000, sharing='ORG', hosted_folder='Locators')
+
+
+loc1 = os.path.join(locator_path, "POI_DistMrks1.loc")
+loc2 = os.path.join(locator_path, "POI_DistMrks2.loc")
+loc3 = os.path.join(locator_path, "POI_DistMrks3.loc")
+loc4 = os.path.join(locator_path, "POI_DistMrks4.loc")
+loc5 = os.path.join(locator_path, "POI_DistMrks5.loc")
+locs = [loc1, loc2, loc3, loc4, loc5]
+create_composite_loc(name='Composite_DistMarkers', input_locs=locs)
+
 end_time = time.time()  # End timing
 print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes")
 print(" ")  # Printing space for legibility of console messages
 
 # Next up are:
-# POI_DistanceMarkers
 # POI_Parks
-# POI_RailPosts -- merge with dist markers
+# POI_RailPosts
+# POI_Railroad
 # POI_Parcels
-# Composite_POI
 
 
 # Step 4: Rebuild and publish VTPK files
