@@ -22,7 +22,7 @@ agol_profile_name = 'agol'
 portal_profile_name = 'portal'
 rcl_re_values = ['rcl', 'road', 'centerline']
 ssap_re_values = ['ssap', 'address', 'structure']
-poi_re_values = ['poi', 'point_of_interest', "marker"]
+poi_re_values = ['poi', 'point_of_interest', "marker", "mrk"]
 ssap_field_mapping = ['PointAddress.FEATURE_ID AddressPoints.OBJECTID',
                       'PointAddress.HOUSE_NUMBER AddressPoints.STNUM',
                       'PointAddress.STREET_PREFIX_DIR AddressPoints.PREDIR',
@@ -58,7 +58,7 @@ rcl_field_mapping = ['StreetAddress.FEATURE_ID RoadCenterlines.OBJECTID',
                      'StreetAddress.REGION_ABBR_RIGHT RoadCenterlines.STATE_R',
                      'StreetAddress.POSTAL_LEFT RoadCenterlines.ZIP_L',
                      'StreetAddress.POSTAL_RIGHT RoadCenterlines.ZIP_R']
-poi_field_mapping = ['POI.PLACE_NAME DistanceMarkers.gcLabel3']
+poi_field_mapping = ['POI.PLACE_NAME DistanceMarkers.gcLabel4']
 
 # Optional/default parameters. Edit as needed
 default_portal_username = "sc911admin"
@@ -221,7 +221,6 @@ def download_files(dpath, gdb_name, layer_name, item_id):
         print(f"An error occurred: {e}")
 
 
-
 def copy_files(source_layer, source_gdb, dest_layer, dest_gdb):
     """Copy files from existing directory in the file system to temp 'staging' folder"""
 
@@ -244,12 +243,6 @@ def copy_files(source_layer, source_gdb, dest_layer, dest_gdb):
         print(f"{source_fc} successfully copied to {dest_gdb}")
     except Exception as e:
         print(f"An error occurred while attempting to copy {source_fc} to {dest_gdb}: {e}")
-
-
-copy_files(source_layer='MapData\DistanceMarkers',  # Include feature dataset in path
-           source_gdb=r"\\10.10.30.59\GIS\Data\Production.gdb",
-           dest_layer='DistanceMarkers',
-           dest_gdb=r"\\10.10.30.59\GIS\Locators\Data\LocatorData.gdb")
 
 
 def get_locator_field_mapping(layer):
@@ -421,6 +414,7 @@ def create_composite_loc(name, input_locs):
 
 def publish_locator(profile, locname, locdata, desc, batchsize, sharing, hosted_folder):
     """Publish individual or composite locators."""
+
     # Define paths and connect to portal
     sddraft_path = os.path.join(downloads_dir, locname + ".sddraft")
     sd_path = os.path.join(downloads_dir, locname + ".sd")
@@ -461,6 +455,7 @@ def publish_locator(profile, locname, locdata, desc, batchsize, sharing, hosted_
     except Exception as exc:
         print(f"An error occurred in sharing: {exc}")
         return None
+
 
 def create_vtpk(proj_path, proj_name, map_index):
     """Recreate vector tile packages and publish them"""
@@ -631,11 +626,11 @@ publish_locator(profile=portal_profile_name, locname='PointAddress_Standalone',
                 batchsize=5000, sharing='ORG', hosted_folder='Locators')
 
 '''~~~~POI Locators~~~~'''
-create_individual_loc(layer='DistanceMarkers', locname='POI_DistMrks1.loc', version="CURRENT_VERSION")
-create_individual_loc(layer='DistanceMarkers', locname='POI_DistMrks2.loc', version="CURRENT_VERSION")
-create_individual_loc(layer='DistanceMarkers', locname='POI_DistMrks3.loc', version="CURRENT_VERSION")
-create_individual_loc(layer='DistanceMarkers', locname='POI_DistMrks4.loc', version="CURRENT_VERSION")
-create_individual_loc(layer='DistanceMarkers', locname='POI_DistMrks5.loc', version="CURRENT_VERSION")
+create_individual_loc(layer='DistanceMarkers', locname='POI_DistMrks1', version="CURRENT_VERSION")
+create_individual_loc(layer='DistanceMarkers', locname='POI_DistMrks2', version="CURRENT_VERSION")
+create_individual_loc(layer='DistanceMarkers', locname='POI_DistMrks3', version="CURRENT_VERSION")
+create_individual_loc(layer='DistanceMarkers', locname='POI_DistMrks4', version="CURRENT_VERSION")
+create_individual_loc(layer='DistanceMarkers', locname='POI_DistMrks5', version="CURRENT_VERSION")
 create_composite_loc(name='Composite_DistMarkers',
                      input_locs=[os.path.join(locator_path, "POI_DistMrks1.loc"),
                                  os.path.join(locator_path, "POI_DistMrks2.loc"),
@@ -644,7 +639,7 @@ create_composite_loc(name='Composite_DistMarkers',
                                  os.path.join(locator_path, "POI_DistMrks5.loc")])
 publish_locator(profile=portal_profile_name, locname='POI_DistanceMarkers',
                 locdata=locator_path + r'\Composite_DistMarkers.loc',
-                desc='Includes different variations of distance marker names (trail, mile, and river markers)',
+                desc='Includes different variations of distance marker names and types',
                 batchsize=5000, sharing='ORG', hosted_folder='Locators')
 
 end_time = time.time()  # End timing
