@@ -5,13 +5,11 @@
 import re
 from arcgis.gis import GIS
 from arcgis.gis import SharingLevel
-from arcgis.features import GeoAccessor, GeoSeriesAccessor
 import os
 import arcpy
 import datetime
 import logging
 import time
-import pandas as pd
 
 # Critical parameters. Edit as needed
 root_dir = r"\\10.10.30.59\gis"  # Local directory where locators are saved
@@ -86,29 +84,31 @@ def ask_yes_no(question):
         elif response in ['no', 'n']:
             return False
         else:
-            print("Invalid response. Please answer 'yes' or 'no'.")
+            print("Invalid response. Please answer 'yes' or 'no'")
 
 
-def cleanup_local_files(dirpath, filetype, pattern):
-    """Clean up local files in a given directory"""
-    # List all files that match the file type in the given dir and filter the ones that match the re pattern
-    re_pattern = re.compile(pattern)  # Define a RegEx pattern
-    files = [file for file in os.listdir(dirpath) if file.endswith(filetype)]
-    matching_files = [file for file in files if re_pattern.search(file)]
+def cleanup_local_files(dirpath, filetype, pattern, del_index):
+    """Clean up local files in a given directory based on pattern and index"""
 
-    # Proceed to deletion only if more than 1 file is returned
-    if len(matching_files) > 1:
-        # First sort by time in descending order
-        matching_files.sort(key=lambda file: os.path.getmtime(os.path.join(dirpath, file)), reverse=True)
-        for file_to_delete in matching_files[1:]:  # Then loop through the folder and remove the oldest files
+    # Search dir for matching files using regex
+    re_pattern = re.compile(pattern, flags=re.IGNORECASE)
+    matching_files = [
+        file for file in os.listdir(dirpath)
+        if file.endswith(filetype) and re_pattern.search(file)]
+
+    if len(matching_files) > del_index:     # a del_index of 0 means "delete all." Ignored if no files found
+        # Sort by last modified time (newest first)
+        matching_files.sort(
+            key=lambda file: os.path.getmtime(os.path.join(dirpath, file)),
+            reverse=True)
+
+        # Delete files starting from del_index
+        for file_to_delete in matching_files[del_index:]:
+            full_path = os.path.join(dirpath, file_to_delete)
             try:
-                os.remove(os.path.join(dirpath, file_to_delete))
-                # print(f"Removed old version named: {file_to_delete}")
+                os.remove(full_path)
             except Exception as exc:
                 print(f"An error occurred while attempting to delete {file_to_delete}: {exc}")
-    else:
-        # print(f"Only 1 file found in {dirpath}. Proceeding...")
-        return
 
 
 def check_and_validate_profile(profile):
@@ -570,15 +570,15 @@ def portal_file_cleanup(re_pattern, layer_type, role):
             print(f"Error deleting item {item.title}: {e}")
 
 
-# Step 1: Verify that both the ArcGIS Online and Portal profiles exist and can validate correctly
-print("Step 1: Validating connectivity...")
-start_time = time.time()
-check_and_validate_profile(agol_profile_name)
-check_and_validate_profile(portal_profile_name)
-check_local_conn(conn_type='SHARED', dirpath=root_dir)
-end_time = time.time()
-print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes")
-print(" ")  # Printing space for legibility of console messages
+# # Step 1: Verify that both the ArcGIS Online and Portal profiles exist and can validate correctly
+# print("Step 1: Validating connectivity...")
+# start_time = time.time()
+# check_and_validate_profile(agol_profile_name)
+# check_and_validate_profile(portal_profile_name)
+# check_local_conn(conn_type='SHARED', dirpath=root_dir)
+# end_time = time.time()
+# print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes")
+# print(" ")  # Printing space for legibility of console messages
 
 
 # Step 2: Download or copy layers that are needed for the locators
@@ -592,6 +592,8 @@ copy_files(source_layer='MapData\DistanceMarkers',  # Include feature dataset in
            source_gdb=r"\\10.10.30.59\GIS\Data\Production.gdb",
            dest_layer='DistanceMarkers',
            dest_gdb=r"\\10.10.30.59\GIS\Locators\Data\LocatorData.gdb")
+# Delete files from temp folder when done
+# cleanup_local_files(dirpath=os.path.join(downloads_dir), filetype='.gdb', pattern='locatorData', del_index=0)
 end_time = time.time()  # End timing
 print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes")
 print(" ")  # Printing space for legibility of console messages
@@ -659,12 +661,12 @@ vtpk_path = os.path.join(download_path, "VectorTilePackage")
 
 # Note: the itemIDs to replace are the vector tile packages themselves, NOT the hosted layers
 create_vtpk(proj_path=download_path, proj_name=f'Radius Dispatch Map.aprx', map_index=0)
-cleanup_local_files(dirpath=vtpk_path, filetype=r'.vtpk', pattern='Version1')
+cleanup_local_files(dirpath=vtpk_path, filetype=r'.vtpk', pattern='Version1', del_index=1)
 publish_vtpk(itemid='e21c07f9cf61458ca5042ca2f1bb5c62', vtpk_version=1,
              description='Vector tile package intended to be used WITHOUT imagery')
 
 create_vtpk(proj_path=download_path, proj_name=f'Radius Dispatch Map.aprx', map_index=1)
-cleanup_local_files(dirpath=vtpk_path, filetype=r'.vtpk', pattern='Version2')
+cleanup_local_files(dirpath=vtpk_path, filetype=r'.vtpk', pattern='Version2', del_index=1)
 publish_vtpk(itemid='8a28604249324c1e88c1456c4aea61eb', vtpk_version=2,
              description='Vector tile package intended to be used WITH imagery')
 
@@ -673,7 +675,7 @@ print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes")
 print(" ")  # Printing space for legibility of returned text
 
 
-# Step 5: Clean up old files locally and in Portal
+# Step 5: Clean up any remaining old files locally and in Portal
 print("Step 5: Cleaning up old files locally and in portal...")
 start_time = time.time()  # Start timing
 # Note: Using RegEx and sorting to find old layers to delete in portal. Be careful with RegEx edits.
