@@ -10,6 +10,7 @@ import arcpy
 import datetime
 import logging
 import time
+import requests
 
 # Critical parameters. Edit as needed
 root_dir = r"\\10.10.30.59\gis"  # Local directory where locators are saved
@@ -495,13 +496,20 @@ def create_vtpk(proj_path, proj_name, map_index):
 
 def publish_vtpk(itemid, vtpk_version, description):
     """Publish vector tile packages and replace existing hosted tile layers to preserve ItemIDs"""
+
     # Connect to portal using a saved profile and set static params
-    prof = 'portal'  # Could be made an argument if needed
-    gis = GIS(profile=prof, verify_cert=False)
+    gis = GIS(profile='portal', verify_cert=False)
     date_time = datetime.datetime.now().strftime("%Y%m%d%H%M%S")  # Attached to svc name to avoid duplicate issues
     dirpath = r'\\10.10.30.59\gis\Radius\VectorTilePackage'  # Could be made an argument if needed
     pattern = re.compile(pattern=f"Version{vtpk_version}", flags=re.IGNORECASE)  # Example: "Version1"
     arcpy.env.overwriteOutput = True
+
+    # Preemptively restart publishing services to avoid bug with Enterprise 11.4
+    restart_url_base = f"{enterprise_url}/admin/services/System/PublishingTools.GPServer"
+    headers = {"Content-Type": "application/x-www-form-urlencoded"}
+    params = {"f": "json", "token": gis._con.token}     # Necessary if we don't want to hardcode credentials
+    requests.post(url=f"{restart_url_base}/stop", data=params, headers=headers, verify=False)
+    requests.post(url=f"{restart_url_base}/start", data=params, headers=headers, verify=False)
 
     # Fetch local vtpk file
     vtpk_files = [file for file in os.listdir(dirpath) if file.endswith('.vtpk')]
