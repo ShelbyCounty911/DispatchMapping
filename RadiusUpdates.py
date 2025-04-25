@@ -194,6 +194,7 @@ def download_files(dpath, gdb_name, layer_name, item_id):
         # Ensure temp gdb exists
         if not arcpy.Exists(new_gdb_path):
             arcpy.CreateFileGDB_management(downloads_dir, gdb_name)
+
         elif arcpy.Exists(new_fc):
             arcpy.Delete_management(new_fc)
 
@@ -214,6 +215,10 @@ def download_files(dpath, gdb_name, layer_name, item_id):
         # Copy the downloaded fc to the final destination
         arcpy.management.Copy(new_fc, existing_fc)
         print(f"{layer_name} successfully saved to {existing_gdb_path}")
+
+        # Delete temp gdb when finished copying data
+        arcpy.Delete_management(new_gdb_path)
+        print(f"Temporary gdb in {new_gdb_path} has been deleted")
 
     except Exception as e:
         print(f"[Copy Error] {e}")
@@ -570,15 +575,15 @@ def portal_file_cleanup(re_pattern, layer_type, role):
             print(f"Error deleting item {item.title}: {e}")
 
 
-# # Step 1: Verify that both the ArcGIS Online and Portal profiles exist and can validate correctly
-# print("Step 1: Validating connectivity...")
-# start_time = time.time()
-# check_and_validate_profile(agol_profile_name)
-# check_and_validate_profile(portal_profile_name)
-# check_local_conn(conn_type='SHARED', dirpath=root_dir)
-# end_time = time.time()
-# print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes")
-# print(" ")  # Printing space for legibility of console messages
+# Step 1: Verify that both the ArcGIS Online and Portal profiles exist and can validate correctly
+print("Step 1: Validating connectivity...")
+start_time = time.time()
+check_and_validate_profile(agol_profile_name)
+check_and_validate_profile(portal_profile_name)
+check_local_conn(conn_type='SHARED', dirpath=root_dir)
+end_time = time.time()
+print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes")
+print(" ")  # Printing space for legibility of console messages
 
 
 # Step 2: Download or copy layers that are needed for the locators
@@ -592,8 +597,6 @@ copy_files(source_layer='MapData\DistanceMarkers',  # Include feature dataset in
            source_gdb=r"\\10.10.30.59\GIS\Data\Production.gdb",
            dest_layer='DistanceMarkers',
            dest_gdb=r"\\10.10.30.59\GIS\Locators\Data\LocatorData.gdb")
-# Delete files from temp folder when done
-# cleanup_local_files(dirpath=os.path.join(downloads_dir), filetype='.gdb', pattern='locatorData', del_index=0)
 end_time = time.time()  # End timing
 print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes")
 print(" ")  # Printing space for legibility of console messages
