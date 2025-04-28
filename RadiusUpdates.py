@@ -477,6 +477,7 @@ def create_vtpk(proj_path, proj_name, map_index):
             index_polygons=tile_index,
             summary=f"Shelby County 9-1-1 Vector Tile Package (Version{map_index + 1})",
             tags='Radius')
+        print(f"Successfully created {new_vtpk}")
     except arcpy.ExecuteError:
         logging.error("Error creating vector tile package: %s", arcpy.GetMessages(2))
         return None
