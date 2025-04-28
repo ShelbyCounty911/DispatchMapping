@@ -25,40 +25,40 @@ rcl_re_values = ['rcl', 'road', 'centerline']
 ssap_re_values = ['ssap', 'address', 'structure']
 poi_re_values = ['poi', 'point_of_interest', "marker", "mrk"]
 ssap_field_mapping = ['PointAddress.FEATURE_ID AddressPoints.OBJECTID',
-                      'PointAddress.HOUSE_NUMBER AddressPoints.STNUM',
-                      'PointAddress.STREET_PREFIX_DIR AddressPoints.PREDIR',
-                      'PointAddress.STREET_PREFIX_TYPE AddressPoints.PRETYPE',
-                      'PointAddress.STREET_NAME AddressPoints.NAME',
-                      'PointAddress.STREET_SUFFIX_TYPE AddressPoints.TYPE',
-                      'PointAddress.STREET_SUFFIX_DIR AddressPoints.SUFDIR',
-                      'PointAddress.FULL_STREET_NAME AddressPoints.ADDRESS',
-                      'PointAddress.SUB_ADDRESS_UNIT AddressPoints.UNIT_NUM',
-                      'PointAddress.SUB_ADDRESS_UNIT_TYPE AddressPoints.UNIT_TYPE',
-                      'PointAddress.SUB_ADDRESS_LEVEL AddressPoints.FLOOR',
-                      'PointAddress.SUB_ADDRESS_BUILDING_UNIT AddressPoints.BUILDING',
-                      'PointAddress.CITY AddressPoints.CITY',
-                      'PointAddress.SUBREGION AddressPoints.COUNTY',
-                      'PointAddress.REGION_ABBR AddressPoints.STATE',
-                      'PointAddress.POSTAL AddressPoints.ZIP',
-                      'PointAddress.POSTAL_EXT AddressPoints.ZIP4',]
+                      'PointAddress.HOUSE_NUMBER AddressPoints.stnum',
+                      'PointAddress.STREET_PREFIX_DIR AddressPoints.predir',
+                      'PointAddress.STREET_PREFIX_TYPE AddressPoints.pretype',
+                      'PointAddress.STREET_NAME AddressPoints.name',
+                      'PointAddress.STREET_SUFFIX_TYPE AddressPoints.type',
+                      'PointAddress.STREET_SUFFIX_DIR AddressPoints.sufdir',
+                      'PointAddress.FULL_STREET_NAME AddressPoints.address',
+                      'PointAddress.SUB_ADDRESS_UNIT AddressPoints.unit_num',
+                      'PointAddress.SUB_ADDRESS_UNIT_TYPE AddressPoints.unit_type',
+                      'PointAddress.SUB_ADDRESS_LEVEL AddressPoints.floor',
+                      'PointAddress.SUB_ADDRESS_BUILDING_UNIT AddressPoints.building',
+                      'PointAddress.CITY AddressPoints.city',
+                      'PointAddress.SUBREGION AddressPoints.county',
+                      'PointAddress.REGION_ABBR AddressPoints.state',
+                      'PointAddress.POSTAL AddressPoints.zip',
+                      'PointAddress.POSTAL_EXT AddressPoints.zip4']
 rcl_field_mapping = ['StreetAddress.FEATURE_ID RoadCenterlines.OBJECTID',
-                     'StreetAddress.HOUSE_NUMBER_FROM_LEFT RoadCenterlines.L_F_ADD',
-                     'StreetAddress.HOUSE_NUMBER_TO_LEFT RoadCenterlines.L_T_ADD',
-                     'StreetAddress.HOUSE_NUMBER_FROM_RIGHT RoadCenterlines.R_F_ADD',
-                     'StreetAddress.HOUSE_NUMBER_TO_RIGHT RoadCenterlines.R_T_ADD',
-                     'StreetAddress.STREET_PREFIX_DIR RoadCenterlines.PREDIR',
-                     'StreetAddress.STREET_PREFIX_TYPE RoadCenterlines.PRETYPE',
-                     'StreetAddress.STREET_NAME RoadCenterlines.NAME',
-                     'StreetAddress.STREET_SUFFIX_TYPE RoadCenterlines.TYPE',
-                     'StreetAddress.STREET_SUFFIX_DIR RoadCenterlines.SUFDIR',
-                     'StreetAddress.CITY_LEFT RoadCenterlines.CITY_L',
-                     'StreetAddress.CITY_RIGHT RoadCenterlines.CITY_R',
-                     'StreetAddress.SUBREGION_LEFT RoadCenterlines.COUNTY_L',
-                     'StreetAddress.SUBREGION_RIGHT RoadCenterlines.COUNTY_R',
-                     'StreetAddress.REGION_ABBR_LEFT RoadCenterlines.STATE_L',
-                     'StreetAddress.REGION_ABBR_RIGHT RoadCenterlines.STATE_R',
-                     'StreetAddress.POSTAL_LEFT RoadCenterlines.ZIP_L',
-                     'StreetAddress.POSTAL_RIGHT RoadCenterlines.ZIP_R']
+                     'StreetAddress.HOUSE_NUMBER_FROM_LEFT RoadCenterlines.l_f_add',
+                     'StreetAddress.HOUSE_NUMBER_TO_LEFT RoadCenterlines.l_t_add',
+                     'StreetAddress.HOUSE_NUMBER_FROM_RIGHT RoadCenterlines.r_f_add',
+                     'StreetAddress.HOUSE_NUMBER_TO_RIGHT RoadCenterlines.r_t_add',
+                     'StreetAddress.STREET_PREFIX_DIR RoadCenterlines.predir',
+                     'StreetAddress.STREET_PREFIX_TYPE RoadCenterlines.pretype',
+                     'StreetAddress.STREET_NAME RoadCenterlines.name',
+                     'StreetAddress.STREET_SUFFIX_TYPE RoadCenterlines.type',
+                     'StreetAddress.STREET_SUFFIX_DIR RoadCenterlines.sufdir',
+                     'StreetAddress.CITY_LEFT RoadCenterlines.city_l',
+                     'StreetAddress.CITY_RIGHT RoadCenterlines.city_r',
+                     'StreetAddress.SUBREGION_LEFT RoadCenterlines.county_l',
+                     'StreetAddress.SUBREGION_RIGHT RoadCenterlines.county_r',
+                     'StreetAddress.REGION_ABBR_LEFT RoadCenterlines.state_l',
+                     'StreetAddress.REGION_ABBR_RIGHT RoadCenterlines.state_r',
+                     'StreetAddress.POSTAL_LEFT RoadCenterlines.zip_l',
+                     'StreetAddress.POSTAL_RIGHT RoadCenterlines.zip_r']
 poi_field_mapping = ['POI.PLACE_NAME DistanceMarkers.gcLabel4']
 
 # Optional/default parameters. Edit as needed
@@ -249,9 +249,35 @@ def copy_files(source_layer, source_gdb, dest_layer, dest_gdb):
         print(f"An error occurred while attempting to copy {source_fc} to {dest_gdb}: {e}")
 
 
-def get_locator_field_mapping(layer):
-    """Fetch field mapping and roles for locator creation"""
-    # Take incoming lists and convert them to a RegEx "or" pattern
+def get_local_locator(dpath, locname):
+    """Find and fetch local locator files (.loc and .loz)"""
+    # Append extensions if not already present
+    loc = locname if locname.endswith('.loc') else f"{locname}.loc"
+    loz = locname if locname.endswith('.loz') else f"{locname}.loz"
+
+    # Walk through the directory and search for both files
+    loc_full_path, loz_full_path = None, None
+    for root, _, files in os.walk(dpath):
+        if loc in files:
+            loc_full_path = os.path.join(root, loc)
+        if loz in files:
+            loz_full_path = os.path.join(root, loz)
+        if loc_full_path and loz_full_path:
+            break  # Exit early if both files are found
+    return loc_full_path, loz_full_path # return both paths
+
+
+def create_individual_loc(layer, locname, version):
+    """Create or rebuild a local locator."""
+
+    # Set local locator location and data.
+    local_gdb_name = "LocatorData.gdb"
+    loc_data = os.path.join(root_dir, "Locators", "Data", local_gdb_name, layer)
+    folder = os.path.join(root_dir, "Locators")
+    loc, _ = get_local_locator(dpath=folder, locname=locname)  # retrieving this way to avoid issues with Nones
+    _, loz = get_local_locator(dpath=folder, locname=locname)
+
+    # Fetch field mapping and their respective roles, then set up the primary reference table according to the role
     ssap_re_pattern = r'(' + '|'.join(ssap_re_values) + r')'
     rcl_re_pattern = r'(' + '|'.join(rcl_re_values) + r')'
     poi_re_pattern = r'(' + '|'.join(poi_re_values) + r')'
@@ -270,46 +296,10 @@ def get_locator_field_mapping(layer):
         print(f"Could not match {layer} to any of the recognized regex keywords in: "
               f"{ssap_re_pattern}, {rcl_re_pattern}. "
               f"Add appropriate values to the '<layer name>_field_mapping' dict set at the beginning of the script")
-        return None, None
-    return field_mapping, field_mapping_role
-
-
-def get_local_locator(dpath, locname):
-    """Find and fetch local locator files (.loc and .loz)"""
-    # Append extensions if not already present
-    loc = locname if locname.endswith('.loc') else f"{locname}.loc"
-    loz = locname if locname.endswith('.loz') else f"{locname}.loz"
-
-    # Walk through the directory and search for both files
-    loc_full_path, loz_full_path = None, None
-    for root, _, files in os.walk(dpath):
-        if loc in files:
-            loc_full_path = os.path.join(root, loc)
-        if loz in files:
-            loz_full_path = os.path.join(root, loz)
-        if loc_full_path and loz_full_path:
-            break  # Exit early if both files are found
-    # Return both paths
-    return loc_full_path, loz_full_path
-
-
-def create_individual_loc(layer, locname, version):
-    """Create or rebuild a local locator"""
-    # Set local locator location and data. Fetch from other functions as necessary
-    local_gdb_name = "LocatorData.gdb"
-    loc_data = os.path.join(root_dir, "Locators\Data", local_gdb_name, layer)
-    folder = os.path.join(root_dir, "Locators")
-    loc, _ = get_local_locator(dpath=folder, locname=locname)  # retrieving this way to avoid issues with Nones
-    _, loz = get_local_locator(dpath=folder, locname=locname)  # retrieving this way to avoid issues with Nones
-
-    # Check if source data exists
-    if loc_data is None:
-        print(f"Expecting source data with a layer name of {layer}. Yet, a NoneType was returned")
         return
 
-    # Fetch field mapping and their respective roles, then set up the primary reference table according to the role
-    field_mapping, field_mapping_role = get_locator_field_mapping(layer)
-    primary_ref_data = f"{loc_data} {field_mapping_role}"  # Needs to be in this specific format for the locator
+    # Format ref data. Needs to be in this specific format for arcpy
+    primary_ref_data = f"{loc_data} {field_mapping_role}"
 
     # Check for None types
     if field_mapping is None or primary_ref_data is None:
@@ -345,7 +335,6 @@ def create_individual_loc(layer, locname, version):
                     arcpy.geocoding.CreateLocator(
                         country_code="USA",
                         primary_reference_data=primary_ref_data,
-                        field_mapping=field_mapping,
                         out_locator=loc,
                         language_code="ENG",
                         precision_type="GLOBAL_HIGH")
@@ -617,8 +606,8 @@ start_time = time.time()  # Start timing
 '''~~~~Call plotting locators. Rebuild individual ones, create composite if needed, and republish composite~~~~'''
 create_individual_loc(layer='AddressPoints', locname='PtAddress_CR', version="CURRENT_VERSION")
 create_individual_loc(layer='RoadCenterlines', locname='StAddress_CR', version="CURRENT_VERSION")
-create_composite_loc(name='Composite_CallRouting', input_locs=[os.path.join(locator_path, "PtAddress_CR"),
-                                                               os.path.join(locator_path, "StAddress_CR")])
+create_composite_loc(name='Composite_CallRouting', input_locs=[os.path.join(locator_path, "PtAddress_CR.loc"),
+                                                               os.path.join(locator_path, "StAddress_CR.loc")])
 publish_locator(profile=portal_profile_name, locname='Composite_CallRouting',
                 locdata=locator_path + r'\Composite_CallRouting.loc',
                 desc='Composite locator for use in call routing/call plotting applications. '
@@ -630,10 +619,12 @@ publish_locator(profile=portal_profile_name, locname='Composite_CallRouting',
 create_individual_loc(layer='RoadCenterlines', locname='StreetAddress_Standalone', version="CURRENT_VERSION")
 create_individual_loc(layer='AddressPoints', locname='PointAddress_Standalone', version="CURRENT_VERSION")
 publish_locator(profile=portal_profile_name, locname='StreetAddress_Standalone',
-                locdata=locator_path + r'\StreetAddress_Standalone.loc', desc='Streets-only locator for use in batch geocoding',
+                locdata=locator_path + r'\StreetAddress_Standalone.loc',
+                desc='Streets-only locator for use in batch geocoding',
                 batchsize=5000, sharing='ORG', hosted_folder='Locators')
 publish_locator(profile=portal_profile_name, locname='PointAddress_Standalone',
-                locdata=locator_path + r'\PointAddress_Standalone.loc', desc='Address-only locator for use in batch geocoding',
+                locdata=locator_path + r'\PointAddress_Standalone.loc',
+                desc='Address-only locator for use in batch geocoding',
                 batchsize=5000, sharing='ORG', hosted_folder='Locators')
 
 '''~~~~POI Locators~~~~'''
