@@ -322,26 +322,16 @@ def create_individual_loc(layer, locname, version):
                 precision_type="GLOBAL_HIGH",
                 version_compatibility=version)
             print(f"{loc} created successfully.")
-        else:   # Assume that the locator already exists
-            try:    # Attempt to rebuild existing locator
+        # Else assume that the locator already exists
+        else:
+            # And attempt to rebuild it
+            try:
                 arcpy.geocoding.RebuildAddressLocator(loc)
                 print(f"{loc} rebuilt successfully.")
             except Exception as exc:
-                if ask_yes_no(f"Could not rebuild {loc}. Delete it and create a new one now?") is True:
-                    print("Note: The locator being open in a Pro project would cause a lock & return this error.")
-                    os.remove(loc)  # If yes, remove the existing .loc
-                    os.remove(str(loz))  # ...and the .loz
-                    # And create it again
-                    arcpy.geocoding.CreateLocator(
-                        country_code="USA",
-                        primary_reference_data=primary_ref_data,
-                        out_locator=loc,
-                        language_code="ENG",
-                        precision_type="GLOBAL_HIGH")
-                    print(f"{loc} rebuilt successfully.")
-                else:
-                    print(f"Could not rebuild {loc}. {exc}")
-                    exit()
+                print(f"Could not rebuild locator named '{locname}'. A lock may cause this. Close all applications"
+                      f"like ArcGIS Pro and try again."
+                      f"Error message:{exc}")
     except arcpy.ExecuteError:
         print(f"ArcPy error: {arcpy.GetMessages(2)}")
 
@@ -634,12 +624,14 @@ create_individual_loc(layer='DistanceMarkers', locname='POI_DistMrks2', version=
 create_individual_loc(layer='DistanceMarkers', locname='POI_DistMrks3', version="CURRENT_VERSION")
 create_individual_loc(layer='DistanceMarkers', locname='POI_DistMrks4', version="CURRENT_VERSION")
 create_individual_loc(layer='DistanceMarkers', locname='POI_DistMrks5', version="CURRENT_VERSION")
+create_individual_loc(layer='DistanceMarkers', locname='POI_DistMrks6', version="CURRENT_VERSION")
 create_composite_loc(name='Composite_DistMarkers',
                      input_locs=[os.path.join(locator_path, "POI_DistMrks1.loc"),
                                  os.path.join(locator_path, "POI_DistMrks2.loc"),
                                  os.path.join(locator_path, "POI_DistMrks3.loc"),
                                  os.path.join(locator_path, "POI_DistMrks4.loc"),
-                                 os.path.join(locator_path, "POI_DistMrks5.loc")])
+                                 os.path.join(locator_path, "POI_DistMrks5.loc"),
+                                 os.path.join(locator_path, "POI_DistMrks6.loc"),])
 publish_locator(profile=portal_profile_name, locname='POI_DistanceMarkers',
                 locdata=locator_path + r'\Composite_DistMarkers.loc',
                 desc='Includes different variations of distance marker names and types',
@@ -654,6 +646,7 @@ print(" ")  # Printing space for legibility of console messages
 # POI_RailPosts
 # POI_Railroad
 # POI_Parcels
+# Add aliases to street address locators
 
 
 # Step 4: Rebuild and publish VTPK files
