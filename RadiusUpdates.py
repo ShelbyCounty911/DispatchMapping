@@ -11,6 +11,7 @@ import datetime
 import logging
 import time
 import requests
+import pandas as pd
 
 # Critical parameters. Edit as needed
 root_dir = r"\\10.10.30.59\gis"  # Local directory where locators are saved
@@ -179,6 +180,57 @@ def check_local_conn(conn_type, dirpath):
         print(f"{conn_type} is not a valid connection type. If intended, add it to the list in 'check_local_conn'")
 
 
+def fetch_all_features_by_chunks(layer, chunk_size=2000, out_sr=2274, retry_chunk_size=1000):
+    """Fetches all features from a hosted feature layer in chunks, with retry on smaller ranges if needed."""
+    stats = layer.query(out_statistics=[
+        {"statisticType": "MAX", "onStatisticField": "OBJECTID", "outStatisticFieldName": "max_id"}
+    ])
+    max_id = stats.features[0].attributes["max_id"]     # Gets max number of objects to download
+
+    dfs = []    # Empty list to append chunks to
+    failed_chunks = []      # Empty list to report *failed* chunks
+
+    def try_query(query_start, query_end):
+        where = f"OBJECTID >= {query_start} AND OBJECTID < {query_end}"
+        try:
+            chunk = layer.query(where=where, out_sr=out_sr)
+            if hasattr(chunk, 'sdf') and not chunk.sdf.empty:
+                return chunk.sdf
+        except Exception as e:
+            print(f"[Chunk Error] Skipping {where} — {e}")
+        return None
+
+    for oid_start in range(0, max_id + 1, chunk_size):
+        oid_end = min(oid_start + chunk_size, max_id + 1)
+        print(f"Querying: OBJECTID >= {oid_start} AND OBJECTID < {oid_end}")
+
+        df = try_query(oid_start, oid_end)
+
+        if df is not None:
+            dfs.append(df)
+        else:
+            # Retry with smaller sub-chunks
+            print(f"⚠️ Retrying with smaller chunks: {retry_chunk_size}")
+            for sub_start in range(oid_start, oid_end, retry_chunk_size):
+                sub_end = min(sub_start + retry_chunk_size, oid_end)
+                print(f"Retrying: OBJECTID >= {sub_start} AND OBJECTID < {sub_end}")
+                sub_df = try_query(sub_start, sub_end)
+                if sub_df is not None:
+                    dfs.append(sub_df)
+                else:
+                    failed_chunks.append((sub_start, sub_end))
+
+    if failed_chunks:
+        print(f"\n⚠️ {len(failed_chunks)} sub-chunk(s) failed:")
+        for start, end in failed_chunks:
+            print(f"- OBJECTID range: {start} to {end - 1}")
+
+    if dfs:
+        return pd.concat(dfs, ignore_index=True)
+    else:
+        raise ValueError("No features retrieved from the layer.")
+
+
 def download_files(dpath, gdb_name, layer_name, item_id):
     """Downloads and saves a hosted feature layer using a spatial dataframe"""
 
@@ -189,13 +241,15 @@ def download_files(dpath, gdb_name, layer_name, item_id):
 
     try:
         item = check_hosted_layer(agol_profile_name, item_id)
+        if not item:
+            raise ValueError(f"Could not find item with ID {item_id}")
+
         new_layer = item.layers[0]
-        sdf = new_layer.query(where="1=1", out_sr=2274).sdf # setting sr to local projection just in case
+        sdf = fetch_all_features_by_chunks(new_layer)
 
         # Ensure temp gdb exists
         if not arcpy.Exists(new_gdb_path):
             arcpy.CreateFileGDB_management(downloads_dir, gdb_name)
-
         elif arcpy.Exists(new_fc):
             arcpy.Delete_management(new_fc)
 
@@ -449,7 +503,7 @@ def create_vtpk(proj_path, proj_name, map_index):
     tile_index = os.path.join(vtpk_folder, "VTPK_Data.gdb", "VTPK_Index")
 
     # Open the ArcGIS Pro project (.aprx) that contains the maps to package and prepare to create the vtpk file
-    project = arcpy.mp.ArcGISProject(aprx_path)
+    project = arcpy.mp.ArcGISProject(str(aprx_path))
     proj_map = project.listMaps()[map_index]
     new_vtpk = os.path.join(vtpk_folder, f"Version{map_index + 1}_{date_time}.vtpk")  # Eg: \Dir\Version1_20241113.vtpk
 
@@ -641,12 +695,12 @@ end_time = time.time()  # End timing
 print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes")
 print(" ")  # Printing space for legibility of console messages
 
-# Next up are:
-# POI_Parks
-# POI_RailPosts
-# POI_Railroad
-# POI_Parcels
-# Add aliases to street address locators
+## Next up are:
+## POI_Parks
+## POI_RailPosts
+## POI_Railroad
+## POI_Parcels
+## Add aliases to street address locators
 
 
 # Step 4: Rebuild and publish VTPK files
