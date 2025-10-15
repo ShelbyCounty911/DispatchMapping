@@ -15,11 +15,7 @@ import pandas as pd
 
 # Critical parameters. Edit as needed
 root_dir = r"\\10.10.30.59\gis"  # Local directory where locators are saved
-locator_path = os.path.join(root_dir, "Locators")
-loc_download_path = os.path.join(locator_path, 'Data')
 ags_conn = 'C:\\GIS\\Automation\\Radius\\RadiusUpdates\\arcgis_server_connection.ags'
-enterprise_url = 'https://arcgis.shelbycounty911.org'
-agol_url = 'https://scecd.maps.arcgis.com/home'
 agol_profile_name = 'agol'
 portal_profile_name = 'portal'
 rcl_re_values = ['rcl', 'road', 'centerline']
@@ -65,6 +61,10 @@ poi_field_mapping = ['POI.PLACE_NAME DistanceMarkers.gcLabel4']
 # Optional/default parameters. Edit as needed
 default_portal_username = "sc911admin"
 default_agol_username = "Brunoblanco"
+enterprise_url = 'https://arcgis.shelbycounty911.org'
+agol_url = 'https://scecd.maps.arcgis.com/home'
+locator_path = os.path.join(root_dir, "Locators")
+loc_download_path = os.path.join(locator_path, 'Data')
 ssap_name = 'AddressPoints'  # Used when saving files in local GDBs
 rcl_name = 'RoadCenterlines'  # Used when saving files in local GDBs
 home_dir = os.path.expanduser("~")
@@ -180,7 +180,7 @@ def check_local_conn(conn_type, dirpath):
         print(f"{conn_type} is not a valid connection type. If intended, add it to the list in 'check_local_conn'")
 
 
-def fetch_all_features_by_chunks(layer, chunk_size=2000, out_sr=2274, retry_chunk_size=1000):
+def fetch_all_features_by_chunks(layer, chunk_size=10000, retry_chunk_size=2000):
     """Fetches all features from a hosted feature layer in chunks, with retry on smaller ranges if needed."""
     stats = layer.query(out_statistics=[
         {"statisticType": "MAX", "onStatisticField": "OBJECTID", "outStatisticFieldName": "max_id"}
@@ -193,7 +193,7 @@ def fetch_all_features_by_chunks(layer, chunk_size=2000, out_sr=2274, retry_chun
     def try_query(query_start, query_end):
         where = f"OBJECTID >= {query_start} AND OBJECTID < {query_end}"
         try:
-            chunk = layer.query(where=where, out_sr=out_sr)
+            chunk = layer.query(where=where, out_sr=2274)
             if hasattr(chunk, 'sdf') and not chunk.sdf.empty:
                 return chunk.sdf
         except Exception as e:
@@ -709,7 +709,7 @@ start_time = time.time()  # Start timing
 download_path = os.path.join(root_dir, "Radius")
 vtpk_path = os.path.join(download_path, "VectorTilePackage")
 
-# Note: the itemIDs to replace are the vector tile packages themselves, NOT the hosted layers
+# Note: the itemIDs to replace are the hosted layers, NOT the vector tile packages themselves
 create_vtpk(proj_path=download_path, proj_name=f'Radius Dispatch Map.aprx', map_index=0)
 cleanup_local_files(dirpath=vtpk_path, filetype=r'.vtpk', pattern='Version1', del_index=1)
 publish_vtpk(itemid='e21c07f9cf61458ca5042ca2f1bb5c62', vtpk_version=1,
