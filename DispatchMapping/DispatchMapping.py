@@ -12,7 +12,6 @@ import logging
 import time
 import requests
 import pandas as pd
-from arcpy._mp import Map
 
 # Critical parameters. Edit as needed
 root_dir = '\\\\sc911-gis01.int.shelbycounty911.org\\gis'  # Local directory where locators are saved
@@ -71,12 +70,12 @@ rcl_name = 'RoadCenterlines'  # Used when saving files in local GDBs
 home_dir = os.path.expanduser("~")
 downloads_dir = f"{home_dir}\\AppData\\Local\\Temp"  # Temp downloads location
 
-
 # Configure logging to output to the console
 logging.basicConfig(level=logging.ERROR, format="%(asctime)s - %(levelname)s - %(message)s") # Change to INFO as needed
 
 # Set overwrite env to true
 arcpy.env.overwriteOutput = True
+
 
 def ask_yes_no(question):
     """Generic yes or no input function"""
@@ -331,6 +330,7 @@ def create_individual_loc(layer, locname, version):
     folder = os.path.join(root_dir, "Locators")
     loc, _ = get_local_locator(dpath=folder, locname=locname)  # retrieving this way to avoid issues with Nones
     _, loz = get_local_locator(dpath=folder, locname=locname)
+    print(f"Retrieved '{locname}.loc' and '{locname}.loz' successfully")
 
     # Fetch field mapping and their respective roles, then set up the primary reference table according to the role
     ssap_re_pattern = r'(' + '|'.join(ssap_re_values) + r')'
@@ -532,19 +532,19 @@ def create_vtpk(proj_path, proj_name, map_index):
 def publish_vtpk(itemid, vtpk_version, description):
     """Publish vector tile packages and replace existing hosted tile layers to preserve ItemIDs"""
 
-    # Connect to portal using a saved profile and set static params
-    gis = GIS(profile='portal', verify_cert=False)
+    # Connect to arcgis online using a saved profile and set static params
+    gis = GIS(profile='agol', verify_cert=False)
     date_time = datetime.datetime.now().strftime("%Y%m%d%H%M%S")  # Attached to svc name to avoid duplicate issues
     dirpath = f"{root_dir}\\Radius\\VectorTilePackage"  # Could be made an argument if needed
     pattern = re.compile(pattern=f"Version{vtpk_version}", flags=re.IGNORECASE)  # Example: "Version1"
     arcpy.env.overwriteOutput = True
 
-    # Preemptively restart publishing services to avoid bug with Enterprise 11.4
-    restart_url_base = f"{enterprise_url}/admin/services/System/PublishingTools.GPServer"
-    headers = {"Content-Type": "application/x-www-form-urlencoded"}
-    params = {"f": "json", "token": gis._con.token}     # Necessary if we don't want to hardcode credentials
-    requests.post(url=f"{restart_url_base}/stop", data=params, headers=headers, verify=False)
-    requests.post(url=f"{restart_url_base}/start", data=params, headers=headers, verify=False)
+    # # Preemptively restart publishing services to avoid bug with Enterprise 11.4
+    # restart_url_base = f"{enterprise_url}/admin/services/System/PublishingTools.GPServer"
+    # headers = {"Content-Type": "application/x-www-form-urlencoded"}
+    # params = {"f": "json", "token": gis._con.token}     # Necessary if we don't want to hardcode credentials
+    # requests.post(url=f"{restart_url_base}/stop", data=params, headers=headers, verify=False)
+    # requests.post(url=f"{restart_url_base}/start", data=params, headers=headers, verify=False)
 
     # Fetch local vtpk file
     vtpk_files = [file for file in os.listdir(dirpath) if file.endswith('.vtpk')]
@@ -556,7 +556,7 @@ def publish_vtpk(itemid, vtpk_version, description):
         return None
     full_vtpk_path = os.path.join(dirpath, matching_file[0])
 
-    # Upload vector tile package file to portal
+    # Upload vector tile package file to arcgis online
     item_properties = {
         "title": f"RadiusBasemap_Version{vtpk_version}_{date_time}",  # Example: RadiusBasemap_Version1_20241115113701
         "tags": 'Radius',
@@ -565,14 +565,14 @@ def publish_vtpk(itemid, vtpk_version, description):
         "override": True}
 
     # Create folder if it doesn't already exist
-    folder_name = "Vector Tile Packages"
+    folder_name = "Vector Tile Layers"
     existing_folder = gis.content.folders.get(folder_name)
     folder = gis.content.folder.create(folder_name) if existing_folder is None else existing_folder
 
-    # Upload vtpk to portal
+    # Upload vtpk to arcgis online
     vtpk_item = folder.add(item_properties, full_vtpk_path)
 
-    # Publish new item, replace existing, and share publicly
+    # Publish new item, replace existing, and share with org
     if vtpk_item:   # Ensure that the add operation completes before proceeding
         # Using a Future object, make sure that it has been resolved:
         vtpk_item = vtpk_item.result() if hasattr(vtpk_item, 'result') else vtpk_item
@@ -580,15 +580,15 @@ def publish_vtpk(itemid, vtpk_version, description):
         search_results = gis.content.search(query=f"id:{itemid}", max_items=1)
         if len(search_results) > 0:
             try:
-                # Replace existing item in portal. Old version is archived. Set Sharing to Public
+                # Replace existing item in arcgis online. Old version is archived. Set Sharing to Org
                 gis.content.replace_service(itemid, vtpk_service_item.id)
 
-                vtpk_service_item.sharing.sharing_level = SharingLevel.EVERYONE
+                vtpk_service_item.sharing.sharing_level = SharingLevel.ORG
                 print(f"Successfully published 'RadiusBasemap_Version{vtpk_version}_{date_time}'")
             except arcpy.ExecuteError:
                 print(f"Error publishing vector tile package: {arcpy.GetMessages(1)}")
         else:
-            vtpk_item.sharing.sharing_level = SharingLevel.EVERYONE
+            vtpk_item.sharing.sharing_level = SharingLevel.ORG
             print(f"ItemID '{itemid}' not found. Leaving new item as is")
             print("WARNING: Applications that depend on static ItemIDs may break")
 
@@ -632,14 +632,24 @@ print(" ")  # Printing space for legibility of console messages
 # Step 2: Download or copy layers that are needed for the locators
 print("Step 2: Downloading/copying layers that are needed for the locators...")
 start_time = time.time()  # Start timing
-download_files(dpath=loc_download_path, gdb_name="LocatorData.gdb", layer_name=ssap_name,
-               item_id='ab59956e886f403e8f427c2d675af4c3')
-download_files(dpath=loc_download_path, gdb_name="LocatorData.gdb", layer_name=rcl_name,
-               item_id='075860be1be94e8785afd6da1b75944e')
-copy_files(source_layer='MapData\DistanceMarkers',  # Include feature dataset in path
-           source_gdb=f"{root_dir}\\Data\\Production.gdb",
-           dest_layer='DistanceMarkers',
-           dest_gdb=f"{root_dir}\\Locators\Data\LocatorData.gdb")
+download_files(
+    dpath=loc_download_path,
+    gdb_name="LocatorData.gdb",
+    layer_name=ssap_name,
+    item_id='ab59956e886f403e8f427c2d675af4c3'
+    )
+download_files(
+    dpath=loc_download_path,
+    gdb_name="LocatorData.gdb",
+    layer_name=rcl_name,
+    item_id='075860be1be94e8785afd6da1b75944e'
+    )
+copy_files(
+    source_layer=r'MapData\DistanceMarkers',
+    source_gdb=os.path.join(root_dir, "Data", "Production.gdb"),
+    dest_layer='DistanceMarkers',
+    dest_gdb=os.path.join(root_dir, "Locators", "Data", "LocatorData.gdb"),
+    )
 end_time = time.time()  # End timing
 print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes")
 print(" ")  # Printing space for legibility of console messages
@@ -650,13 +660,13 @@ print("Step 3: Creating/rebuilding locators...")
 start_time = time.time()  # Start timing
 
 '''~~~~Call plotting locators. Rebuild individual ones, create composite if needed, and republish composite~~~~'''
-create_individual_loc(layer='AddressPoints', locname='PtAddress_CR', version="CURRENT_VERSION")
-create_individual_loc(layer='RoadCenterlines', locname='StAddress_CR', version="CURRENT_VERSION")
-create_composite_loc(name='Composite_CallRouting', input_locs=[os.path.join(locator_path, "PtAddress_CR.loc"),
-                                                               os.path.join(locator_path, "StAddress_CR.loc")])
-publish_locator(profile=portal_profile_name, locname='Composite_CallRouting',
-                locdata=locator_path + r'\Composite_CallRouting.loc',
-                desc='Composite locator for use in call routing/call plotting applications. '
+create_individual_loc(layer='AddressPoints', locname='PtAddress_General', version="CURRENT_VERSION")
+create_individual_loc(layer='RoadCenterlines', locname='StAddress_General', version="CURRENT_VERSION")
+create_composite_loc(name='Composite_General', input_locs=[os.path.join(locator_path, "PtAddress_General.loc"),
+                                                               os.path.join(locator_path, "StAddress_General.loc")])
+publish_locator(profile=portal_profile_name, locname='Composite_General',
+                locdata=locator_path + r'\Composite_General.loc',
+                desc='Composite locator for use in call plotting applications. '
                      'Composed of individual point and street address locators',
                 batchsize=1000, sharing='ORG',
                 hosted_folder='Locators')
@@ -673,14 +683,14 @@ publish_locator(profile=portal_profile_name, locname='PointAddress_Standalone',
                 desc='Address-only locator for use in batch geocoding',
                 batchsize=5000, sharing='ORG', hosted_folder='Locators')
 
-'''~~~~POI Locators~~~~'''
+'''~~~~POI locators~~~~'''
 create_individual_loc(layer='DistanceMarkers', locname='POI_DistMrks1', version="CURRENT_VERSION")
 create_individual_loc(layer='DistanceMarkers', locname='POI_DistMrks2', version="CURRENT_VERSION")
 create_individual_loc(layer='DistanceMarkers', locname='POI_DistMrks3', version="CURRENT_VERSION")
 create_individual_loc(layer='DistanceMarkers', locname='POI_DistMrks4', version="CURRENT_VERSION")
 create_individual_loc(layer='DistanceMarkers', locname='POI_DistMrks5', version="CURRENT_VERSION")
 create_individual_loc(layer='DistanceMarkers', locname='POI_DistMrks6', version="CURRENT_VERSION")
-create_composite_loc(name='Composite_DistMarkers',
+create_composite_loc(name='Composite_Distmarkers',
                      input_locs=[os.path.join(locator_path, "POI_DistMrks1.loc"),
                                  os.path.join(locator_path, "POI_DistMrks2.loc"),
                                  os.path.join(locator_path, "POI_DistMrks3.loc"),
@@ -688,9 +698,9 @@ create_composite_loc(name='Composite_DistMarkers',
                                  os.path.join(locator_path, "POI_DistMrks5.loc"),
                                  os.path.join(locator_path, "POI_DistMrks6.loc"),])
 publish_locator(profile=portal_profile_name, locname='POI_DistanceMarkers',
-                locdata=locator_path + r'\Composite_DistMarkers.loc',
-                desc='Includes different variations of distance marker names and types',
-                batchsize=5000, sharing='ORG', hosted_folder='Locators')
+                locdata=locator_path + r'\composite_distmarkers.loc',
+                desc='includes different variations of distance marker names and types',
+                batchsize=10000, sharing='ORG', hosted_folder='Locators')
 
 end_time = time.time()  # End timing
 print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes")
