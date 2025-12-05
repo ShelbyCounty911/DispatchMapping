@@ -12,9 +12,10 @@ import logging
 import time
 import requests
 import pandas as pd
+from arcpy._mp import Map
 
 # Critical parameters. Edit as needed
-root_dir = r"\\10.10.30.59\gis"  # Local directory where locators are saved
+root_dir = '\\\\sc911-gis01.int.shelbycounty911.org\\gis'  # Local directory where locators are saved
 ags_conn = 'C:\\GIS\\Automation\\Radius\\RadiusUpdates\\arcgis_server_connection.ags'
 agol_profile_name = 'agol'
 portal_profile_name = 'portal'
@@ -534,7 +535,7 @@ def publish_vtpk(itemid, vtpk_version, description):
     # Connect to portal using a saved profile and set static params
     gis = GIS(profile='portal', verify_cert=False)
     date_time = datetime.datetime.now().strftime("%Y%m%d%H%M%S")  # Attached to svc name to avoid duplicate issues
-    dirpath = r'\\10.10.30.59\gis\Radius\VectorTilePackage'  # Could be made an argument if needed
+    dirpath = f"{root_dir}\\Radius\\VectorTilePackage"  # Could be made an argument if needed
     pattern = re.compile(pattern=f"Version{vtpk_version}", flags=re.IGNORECASE)  # Example: "Version1"
     arcpy.env.overwriteOutput = True
 
@@ -636,9 +637,9 @@ download_files(dpath=loc_download_path, gdb_name="LocatorData.gdb", layer_name=s
 download_files(dpath=loc_download_path, gdb_name="LocatorData.gdb", layer_name=rcl_name,
                item_id='075860be1be94e8785afd6da1b75944e')
 copy_files(source_layer='MapData\DistanceMarkers',  # Include feature dataset in path
-           source_gdb=r"\\10.10.30.59\GIS\Data\Production.gdb",
+           source_gdb=f"{root_dir}\\Data\\Production.gdb",
            dest_layer='DistanceMarkers',
-           dest_gdb=r"\\10.10.30.59\GIS\Locators\Data\LocatorData.gdb")
+           dest_gdb=f"{root_dir}\\Locators\Data\LocatorData.gdb")
 end_time = time.time()  # End timing
 print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes")
 print(" ")  # Printing space for legibility of console messages
@@ -709,7 +710,7 @@ start_time = time.time()  # Start timing
 download_path = os.path.join(root_dir, "Radius")
 vtpk_path = os.path.join(download_path, "VectorTilePackage")
 
-# Note: the itemIDs to replace are the hosted layers, NOT the vector tile packages themselves
+# Note: the itemIDs to replace are the vector tile packages themselves, NOT the hosted layers
 create_vtpk(proj_path=download_path, proj_name=f'Radius Dispatch Map.aprx', map_index=0)
 cleanup_local_files(dirpath=vtpk_path, filetype=r'.vtpk', pattern='Version1', del_index=1)
 publish_vtpk(itemid='e21c07f9cf61458ca5042ca2f1bb5c62', vtpk_version=1,
