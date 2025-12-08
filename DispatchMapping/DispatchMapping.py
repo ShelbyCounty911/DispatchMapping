@@ -577,25 +577,41 @@ def publish_vtpk(itemid, name, description):
         vtpk_item = vtpk_item.result() if hasattr(vtpk_item, 'result') else vtpk_item
         vtpk_service_item = vtpk_item.publish()
         search_results = gis.content.search(query=f"id:{itemid}", max_items=1)
+        desired_title = f"RadiusBasemap_{name}"  # Title without date suffix
+
         if len(search_results) > 0:
             try:
                 # Replace existing item in arcgis online. Old version is archived. Set Sharing to Org
                 gis.content.replace_service(itemid, vtpk_service_item.id)
 
-                vtpk_service_item.sharing.sharing_level = SharingLevel.ORG
+                # Ensure the resulting portal item uses the name without the date suffix
+                try:
+                    existing_item = gis.content.get(itemid)
+                    if existing_item:
+                        existing_item.update({'title': desired_title})
+                        existing_item.sharing.sharing_level = SharingLevel.ORG
+                except Exception as exc:
+                    print(f"Warning: could not update title for replaced item: {exc}")
+
                 print(f"Successfully published 'RadiusBasemap_{name}_{date_time}'")
             except arcpy.ExecuteError:
                 print(f"Error publishing vector tile package: {arcpy.GetMessages(1)}")
         else:
+            # No existing item to replace — ensure the newly uploaded item has the date removed
+            try:
+                vtpk_item.update({'title': desired_title})
+            except Exception as exc:
+                print(f"Warning: could not update title for new item: {exc}")
+
             vtpk_item.sharing.sharing_level = SharingLevel.ORG
             print(f"ItemID '{itemid}' not found. Leaving new item as is")
             print("WARNING: Applications that depend on static ItemIDs may break")
 
 
-def portal_file_cleanup(re_pattern, layer_type, start_index):
+def hosted_file_cleanup(re_pattern, layer_type, start_index):
     """Function specifically built to clean up old vector tile packages from arcgis online"""
 
-    # Connect to portal and list all services based on layer type
+    # Connect to arcgis online and list all services based on layer type
     gis = GIS(profile='agol', verify_cert=False)
     results = gis.content.search(query="*", item_type=layer_type, max_items=100)
 
@@ -612,106 +628,106 @@ def portal_file_cleanup(re_pattern, layer_type, start_index):
     items_to_delete = sorted_items[index:]
     for item in items_to_delete:
         try:
-            item.delete()
+            item.delete(permanent=True)
             print(f"Deleted old item: {item.title}")
         except Exception as e:
             print(f"Error deleting item {item.title}: {e}")
 
 
-# # Step 1: Verify that both the ArcGIS Online and Portal profiles exist and can validate correctly
-# print("Step 1: Validating connectivity...")
-# start_time = time.time()
-# check_and_validate_profile(agol_profile_name)
-# check_and_validate_profile(portal_profile_name)
-# check_local_conn(conn_type='SHARED', dirpath=root_dir)
-# end_time = time.time()
-# print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes")
-# print(" ")  # Printing space for legibility of console messages
+# Step 1: Verify that both the ArcGIS Online and Portal profiles exist and can validate correctly
+print("Step 1: Validating connectivity...")
+start_time = time.time()
+check_and_validate_profile(agol_profile_name)
+check_and_validate_profile(portal_profile_name)
+check_local_conn(conn_type='SHARED', dirpath=root_dir)
+end_time = time.time()
+print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes")
+print(" ")  # Printing space for legibility of console messages
 
 
-# # Step 2: Download or copy layers that are needed for the locators
-# print("Step 2: Downloading/copying layers that are needed for the locators...")
-# start_time = time.time()  # Start timing
-# download_files(
-#     dpath=loc_download_path,
-#     gdb_name="LocatorData.gdb",
-#     layer_name=ssap_name,
-#     item_id='ab59956e886f403e8f427c2d675af4c3'
-#     )
-# download_files(
-#     dpath=loc_download_path,
-#     gdb_name="LocatorData.gdb",
-#     layer_name=rcl_name,
-#     item_id='075860be1be94e8785afd6da1b75944e'
-#     )
-# copy_files(
-#     source_layer=r'MapData\DistanceMarkers',
-#     source_gdb=os.path.join(root_dir, "Data", "Production.gdb"),
-#     dest_layer='DistanceMarkers',
-#     dest_gdb=os.path.join(root_dir, "Locators", "Data", "LocatorData.gdb"),
-#     )
-# end_time = time.time()  # End timing
-# print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes")
-# print(" ")  # Printing space for legibility of console messages
+# Step 2: Download or copy layers that are needed for the locators
+print("Step 2: Downloading/copying layers that are needed for the locators...")
+start_time = time.time()  # Start timing
+download_files(
+    dpath=loc_download_path,
+    gdb_name="LocatorData.gdb",
+    layer_name=ssap_name,
+    item_id='ab59956e886f403e8f427c2d675af4c3'
+    )
+download_files(
+    dpath=loc_download_path,
+    gdb_name="LocatorData.gdb",
+    layer_name=rcl_name,
+    item_id='075860be1be94e8785afd6da1b75944e'
+    )
+copy_files(
+    source_layer=r'MapData\DistanceMarkers',
+    source_gdb=os.path.join(root_dir, "Data", "Production.gdb"),
+    dest_layer='DistanceMarkers',
+    dest_gdb=os.path.join(root_dir, "Locators", "Data", "LocatorData.gdb"),
+    )
+end_time = time.time()  # End timing
+print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes")
+print(" ")  # Printing space for legibility of console messages
 
 
-# # Step 3: Search for and find all relevant locators both in the local file system and the hosting server
-# print("Step 3: Creating/rebuilding locators...")
-# start_time = time.time()  # Start timing
+# Step 3: Search for and find all relevant locators both in the local file system and the hosting server
+print("Step 3: Creating/rebuilding locators...")
+start_time = time.time()  # Start timing
 
-# '''~~~~Call plotting locators. Rebuild individual ones, create composite if needed, and republish composite~~~~'''
-# create_individual_loc(layer='AddressPoints', locname='PtAddress_General', version="CURRENT_VERSION")
-# create_individual_loc(layer='RoadCenterlines', locname='StAddress_General', version="CURRENT_VERSION")
-# create_composite_loc(name='Composite_General', input_locs=[os.path.join(locator_path, "PtAddress_General.loc"),
-#                                                                os.path.join(locator_path, "StAddress_General.loc")])
-# publish_locator(profile=portal_profile_name, locname='Composite_General',
-#                 locdata=locator_path + r'\Composite_General.loc',
-#                 desc='Composite locator for use in call plotting applications. '
-#                      'Composed of individual point and street address locators',
-#                 batchsize=1000, sharing='ORG',
-#                 hosted_folder='Locators')
+'''~~~~Call plotting locators. Rebuild individual ones, create composite if needed, and republish composite~~~~'''
+create_individual_loc(layer='AddressPoints', locname='PtAddress_General', version="CURRENT_VERSION")
+create_individual_loc(layer='RoadCenterlines', locname='StAddress_General', version="CURRENT_VERSION")
+create_composite_loc(name='Composite_General', input_locs=[os.path.join(locator_path, "PtAddress_General.loc"),
+                                                               os.path.join(locator_path, "StAddress_General.loc")])
+publish_locator(profile=portal_profile_name, locname='Composite_General',
+                locdata=locator_path + r'\Composite_General.loc',
+                desc='Composite locator for use in call plotting applications. '
+                     'Composed of individual point and street address locators',
+                batchsize=1000, sharing='ORG',
+                hosted_folder='Locators')
 
-# '''~~~~Standalone batch locators~~~~'''
-# create_individual_loc(layer='RoadCenterlines', locname='StreetAddress_Standalone', version="CURRENT_VERSION")
-# create_individual_loc(layer='AddressPoints', locname='PointAddress_Standalone', version="CURRENT_VERSION")
-# publish_locator(profile=portal_profile_name, locname='StreetAddress_Standalone',
-#                 locdata=locator_path + r'\StreetAddress_Standalone.loc',
-#                 desc='Streets-only locator for use in batch geocoding',
-#                 batchsize=5000, sharing='ORG', hosted_folder='Locators')
-# publish_locator(profile=portal_profile_name, locname='PointAddress_Standalone',
-#                 locdata=locator_path + r'\PointAddress_Standalone.loc',
-#                 desc='Address-only locator for use in batch geocoding',
-#                 batchsize=5000, sharing='ORG', hosted_folder='Locators')
+'''~~~~Standalone batch locators~~~~'''
+create_individual_loc(layer='RoadCenterlines', locname='StreetAddress_Standalone', version="CURRENT_VERSION")
+create_individual_loc(layer='AddressPoints', locname='PointAddress_Standalone', version="CURRENT_VERSION")
+publish_locator(profile=portal_profile_name, locname='StreetAddress_Standalone',
+                locdata=locator_path + r'\StreetAddress_Standalone.loc',
+                desc='Streets-only locator for use in batch geocoding',
+                batchsize=5000, sharing='ORG', hosted_folder='Locators')
+publish_locator(profile=portal_profile_name, locname='PointAddress_Standalone',
+                locdata=locator_path + r'\PointAddress_Standalone.loc',
+                desc='Address-only locator for use in batch geocoding',
+                batchsize=5000, sharing='ORG', hosted_folder='Locators')
 
-# '''~~~~POI locators~~~~'''
-# create_individual_loc(layer='DistanceMarkers', locname='POI_DistMrks1', version="CURRENT_VERSION")
-# create_individual_loc(layer='DistanceMarkers', locname='POI_DistMrks2', version="CURRENT_VERSION")
-# create_individual_loc(layer='DistanceMarkers', locname='POI_DistMrks3', version="CURRENT_VERSION")
-# create_individual_loc(layer='DistanceMarkers', locname='POI_DistMrks4', version="CURRENT_VERSION")
-# create_individual_loc(layer='DistanceMarkers', locname='POI_DistMrks5', version="CURRENT_VERSION")
-# create_individual_loc(layer='DistanceMarkers', locname='POI_DistMrks6', version="CURRENT_VERSION")
-# create_composite_loc(name='Composite_Distmarkers',
-#                      input_locs=[os.path.join(locator_path, "POI_DistMrks1.loc"),
-#                                  os.path.join(locator_path, "POI_DistMrks2.loc"),
-#                                  os.path.join(locator_path, "POI_DistMrks3.loc"),
-#                                  os.path.join(locator_path, "POI_DistMrks4.loc"),
-#                                  os.path.join(locator_path, "POI_DistMrks5.loc"),
-#                                  os.path.join(locator_path, "POI_DistMrks6.loc"),])
-# publish_locator(profile=portal_profile_name, locname='POI_DistanceMarkers',
-#                 locdata=locator_path + r'\composite_distmarkers.loc',
-#                 desc='includes different variations of distance marker names and types',
-#                 batchsize=10000, sharing='ORG', hosted_folder='Locators')
+'''~~~~POI locators~~~~'''
+create_individual_loc(layer='DistanceMarkers', locname='POI_DistMrks1', version="CURRENT_VERSION")
+create_individual_loc(layer='DistanceMarkers', locname='POI_DistMrks2', version="CURRENT_VERSION")
+create_individual_loc(layer='DistanceMarkers', locname='POI_DistMrks3', version="CURRENT_VERSION")
+create_individual_loc(layer='DistanceMarkers', locname='POI_DistMrks4', version="CURRENT_VERSION")
+create_individual_loc(layer='DistanceMarkers', locname='POI_DistMrks5', version="CURRENT_VERSION")
+create_individual_loc(layer='DistanceMarkers', locname='POI_DistMrks6', version="CURRENT_VERSION")
+create_composite_loc(name='Composite_Distmarkers',
+                     input_locs=[os.path.join(locator_path, "POI_DistMrks1.loc"),
+                                 os.path.join(locator_path, "POI_DistMrks2.loc"),
+                                 os.path.join(locator_path, "POI_DistMrks3.loc"),
+                                 os.path.join(locator_path, "POI_DistMrks4.loc"),
+                                 os.path.join(locator_path, "POI_DistMrks5.loc"),
+                                 os.path.join(locator_path, "POI_DistMrks6.loc"),])
+publish_locator(profile=portal_profile_name, locname='POI_DistanceMarkers',
+                locdata=locator_path + r'\composite_distmarkers.loc',
+                desc='includes different variations of distance marker names and types',
+                batchsize=10000, sharing='ORG', hosted_folder='Locators')
 
-# end_time = time.time()  # End timing
-# print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes")
-# print(" ")  # Printing space for legibility of console messages
+end_time = time.time()  # End timing
+print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes")
+print(" ")  # Printing space for legibility of console messages
 
-## Next up are:
-## POI_Parks
-## POI_RailPosts
-## POI_Railroad
-## POI_Parcels
-## Add aliases to street address locators
+# Next up are:
+# POI_Parks
+# POI_RailPosts
+# POI_Railroad
+# POI_Parcels
+# Add aliases to street address locators
 
 
 # Step 4: Rebuild and publish VTPK files
@@ -746,14 +762,11 @@ print(" ")  # Printing space for legibility of returned text
 print("Step 5: Cleaning up old files locally and in portal...")
 start_time = time.time()  # Start timing
 
-# Note: Using RegEx and sorting to find old layers to delete in portal. Be careful with RegEx edits.
-portal_file_cleanup(re_pattern=r"WithoutImagery_\d{14}", layer_type="Vector Tile Package", start_index=1)
-portal_file_cleanup(re_pattern=r"WithoutImagery_\d{14}", layer_type="Vector Tile Layer", start_index=1)
-portal_file_cleanup(re_pattern=r"WithoutImagery_\d{4}_\d{2}_\d{2}_\d{2}_\d{2}", layer_type="Vector Tile Layer", start_index=1)
-
-portal_file_cleanup(re_pattern=r"WithImagery_\d{14}", layer_type="Vector Tile Package", start_index=1)
-portal_file_cleanup(re_pattern=r"WithImagery_\d{14}", layer_type="Vector Tile Layer", start_index=1)
-portal_file_cleanup(re_pattern=r"WithImagery_\d{4}_\d{2}_\d{2}_\d{2}_\d{2}", layer_type="Vector Tile Layer", start_index=1)
+# Note: Using RegEx and sorting to find old layers to delete in arcgis online. Be careful with RegEx edits.
+hosted_file_cleanup(re_pattern=r"WithoutImagery_\d{14}", layer_type="Vector Tile Package", start_index=0)
+hosted_file_cleanup(re_pattern=r"Without_Imagery_\d{4}_\d{2}_\d{2}_\d{2}_\d{2}", layer_type="Vector Tile Service", start_index=0)
+hosted_file_cleanup(re_pattern=r"WithImagery_\d{14}", layer_type="Vector Tile Package", start_index=0)
+hosted_file_cleanup(re_pattern=r"With_Imagery_\d{4}_\d{2}_\d{2}_\d{2}_\d{2}", layer_type="Vector Tile Service", start_index=0)
 print("Done cleaning up old files")
 
 end_time = time.time()  # End timing
