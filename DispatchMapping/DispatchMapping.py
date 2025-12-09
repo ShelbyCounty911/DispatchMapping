@@ -735,23 +735,21 @@ print("Step 4: Rebuilding and publishing vector tile packages...")
 start_time = time.time()  # Start timing
 download_path = os.path.join(root_dir, "Radius")
 vtpk_path = os.path.join(download_path, "VectorTilePackages")
+desc = (
+    "Basemap of Shelby County, TN in the form of a vector tile layer. "
+    "This basemap includes layers like address points and road centerlines that are critical for 9-1-1 call taking. "
+    "This basemap is intended to be used as a background for dispatch mapping applications - "
+    "with this version being specifically designed to be used WITHOUT an imagery layer."
+)
 
 # Note: the itemIDs to replace are the vector tile packages themselves, NOT the hosted layers
 create_vtpk(proj_path=download_path, proj_name=f'Radius Dispatch Map.aprx', map_index=0, vtpkname='WithoutImagery')
 cleanup_local_files(dirpath=vtpk_path, filetype=r'.vtpk', pattern='WithoutImagery', del_index=1)
-publish_vtpk(itemid='e39d1c8c10e9469d8c66f1d2745f12aa', name='WithoutImagery',
-             description='Basemap of Shelby County, TN in the form of a vector tile layer. '
-             'This basemap includes layers like address points and road centerlines that are critical for 9-1-1 call taking. '
-             'This basemap is intended to be used as a background for dispatch mapping applications '
-             '- with this version being specifically designed to be used WITHOUT an imagery layer.')
+publish_vtpk(itemid='e39d1c8c10e9469d8c66f1d2745f12aa', name='WithoutImagery', description=desc)
 
 create_vtpk(proj_path=download_path, proj_name=f'Radius Dispatch Map.aprx', map_index=1, vtpkname='WithImagery')
 cleanup_local_files(dirpath=vtpk_path, filetype=r'.vtpk', pattern='WithImagery', del_index=1)
-publish_vtpk(itemid='45e01684cb5d43179521d03b4cdec3a2', name='WithImagery',
-             description='Basemap of Shelby County, TN in the form of a vector tile layer. '
-             'This basemap includes layers like address points and road centerlines that are critical for 9-1-1 call taking. '
-             'This basemap is intended to be used as a background for dispatch mapping applications - '
-             'with this version being specifically designed to be used WITHOUT an imagery layer.')
+publish_vtpk(itemid='45e01684cb5d43179521d03b4cdec3a2', name='WithImagery', description=desc)
 
 end_time = time.time()  # End timing
 print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes")
@@ -764,7 +762,7 @@ start_time = time.time()  # Start timing
 
 # Note: Using RegEx and sorting to find old layers to delete in arcgis online. Be careful with RegEx edits.
 hosted_file_cleanup(re_pattern=r"WithoutImagery_\d{14}", layer_type="Vector Tile Package", start_index=0)
-hosted_file_cleanup(re_pattern=r"Without_Imagery_\d{4}_\d{2}_\d{2}_\d{2}_\d{2}", layer_type="Vector Tile Service", start_index=0)
+hosted_file_cleanup(re_pattern=r"WithoutImagery_\d{4}_\d{2}_\d{2}_\d{2}_\d{2}", layer_type="Vector Tile Service", start_index=0)
 hosted_file_cleanup(re_pattern=r"WithImagery_\d{14}", layer_type="Vector Tile Package", start_index=0)
 hosted_file_cleanup(re_pattern=r"With_Imagery_\d{4}_\d{2}_\d{2}_\d{2}_\d{2}", layer_type="Vector Tile Service", start_index=0)
 print("Done cleaning up old files")
