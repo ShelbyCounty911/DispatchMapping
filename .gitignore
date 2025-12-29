@@ -8,3 +8,5 @@
 /.vs/slnx.sqlite
 /.vs/VSWorkspaceState.json
 /.vs
+/Locators
+/VectorTilePackages
