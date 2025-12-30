@@ -4,14 +4,15 @@
     <SchemaVersion>2.0</SchemaVersion>
     <ProjectGuid>179fee06-490c-4afe-a6c1-f3a461c33780</ProjectGuid>
     <ProjectHome>.</ProjectHome>
-    <StartupFile>DispatchMapping.py</StartupFile>
+    <StartupFile>setup.py</StartupFile>
     <SearchPath>
     </SearchPath>
     <WorkingDirectory>.</WorkingDirectory>
     <OutputPath>.</OutputPath>
     <Name>DispatchMapping</Name>
     <RootNamespace>DispatchMapping</RootNamespace>
-    <InterpreterId>Global|VisualStudio|ArcGIS Pro Python</InterpreterId>
+    <InterpreterId>Global|VisualStudio|arcgispro-py3</InterpreterId>
+    <IsWindowsApplication>False</IsWindowsApplication>
   </PropertyGroup>
   <PropertyGroup Condition=" '$(Configuration)' == 'Debug' ">
     <DebugSymbols>true</DebugSymbols>
@@ -22,10 +23,13 @@
     <EnableUnmanagedDebugging>false</EnableUnmanagedDebugging>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="DispatchMapping.py" />
+    <Compile Include="dispatchmapping_all.py" />
+    <Compile Include="locators.py" />
+    <Compile Include="setup.py" />
+    <Compile Include="vectortilepackages.py" />
   </ItemGroup>
   <ItemGroup>
-    <InterpreterReference Include="Global|VisualStudio|ArcGIS Pro Python" />
+    <InterpreterReference Include="Global|VisualStudio|arcgispro-py3" />
   </ItemGroup>
   <Import Project="$(MSBuildExtensionsPath32)\Microsoft\VisualStudio\v$(VisualStudioVersion)\Python Tools\Microsoft.PythonTools.targets" />
   <!-- Uncomment the CoreCompile target to enable the Build command in

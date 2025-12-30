@@ -72,21 +72,8 @@ downloads_dir = f"{home_dir}\\AppData\\Local\\Temp"  # Temp downloads location
 # Configure logging to output to the console
 logging.basicConfig(level=logging.ERROR,    # Change to INFO, etc. as needed
                     format="%(asctime)s - %(levelname)s - %(message)s")
-
 # Set overwrite env to true
 arcpy.env.overwriteOutput = True
-
-
-def ask_yes_no(question):
-    """Generic yes or no input function"""
-    while True:
-        response = input(question + " (yes\no): ").strip().lower()
-        if response in ['yes', 'y']:
-            return True
-        elif response in ['no', 'n']:
-            return False
-        else:
-            print("Invalid response. Please answer 'yes' or 'no'")
 
 
 def cleanup_local_files(dirpath, filetype, pattern, del_index):
@@ -112,42 +99,6 @@ def cleanup_local_files(dirpath, filetype, pattern, del_index):
             except Exception as exc:
                 print(f"An error occurred while attempting to delete "
                       f"{file_to_delete}: {exc}")
-
-
-def check_and_validate_profile(profile):
-    """Check if an ArcGIS Online or Portal profile exists and is valid. """
-    # Try to create a GIS object using the profile
-    try:
-        gis = GIS(profile=profile, verify_cert=False)
-        if gis and gis.users.me:
-            print(f"Successfully connected to '{profile}'. Proceeding...")
-            return True
-    except Exception as e:
-        print(f"Connection using profile '{profile}' is invalid. Error: {e}. "
-              f"Proceeding with profile creation...")
-
-    # Prompt for manual credentials if the profile is invalid or not found
-    print(f"Profile '{profile}' not found or is invalid. "
-          f"Please enter credentials to create it.")
-    url = input("Enter URL: ")
-    username = input("Enter username: ")
-    password = input("Enter password: ")
-
-    try:
-        gis = GIS(url=url, 
-                  username=username, 
-                  password=password, 
-                  profile=profile, 
-                  verify_cert=False)
-        if gis and gis.users.me:
-            print(f"Profile '{profile}' created and saved successfully.")
-            return True
-        else:
-            print(f"Failed to create profile '{profile}'. "
-                  f"Please check your details.")
-    except Exception as e:
-        print(f"Failed to create profile '{profile}': {e}")
-    return False
 
 
 def check_hosted_layer(profile, item_id):
@@ -598,18 +549,9 @@ def hosted_file_cleanup(pattern, layer_type, start_index):
             print(f"Error deleting item {item.title}: {e}")
 
 
-#~~~~~~ Step 1: Verify that profiles exist and can validate correctly ~~~~~~#
-print("Step 1: Validating connectivity...")
-start_time = time.time()
-check_and_validate_profile(agol_profile_name)
-check_and_validate_profile(portal_profile_name)
-# check_local_conn(conn_type='SHARED', dirpath=root_dir)
-end_time = time.time()
-print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes.\n")
 
-
-#~~~~~~ Step 2: Download/copy layers that are needed for the locators ~~~~~~#
-print("Step 2: Downloading/copying layers that are needed for the locators..")
+#~~~~~~ Step 1: Download/copy layers that are needed for the locators ~~~~~~#
+print("Step 1: Downloading/copying layers that are needed for the locators..")
 start_time = time.time()  # Start timing
 download_files(
     gdb_name = "LocatorData.gdb", layer_name = ssap_name,
@@ -629,8 +571,8 @@ end_time = time.time()  # End timing
 print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes.\n")
 
 
-#~~~~~~~~~~~~ Step 3: Search for and find all relevant locators ~~~~~~~~~~~~#
-print("Step 3: Creating/rebuilding locators...")
+#~~~~~~~~~~~~ Step 2: Search for and find all relevant locators ~~~~~~~~~~~~#
+print("Step 2: Creating/rebuilding locators...")
 start_time = time.time()  # Start timing
 
 # Create, rebuild, and/or publish locators as needed
@@ -712,8 +654,8 @@ end_time = time.time()  # End timing
 print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes.\n")
 
 
-#~~~~~~~~~~~~~~~~~~ Step 4: Rebuild and publish VTPK files ~~~~~~~~~~~~~~~~~~#
-print("Step 4: Rebuilding and publishing vector tile packages...")
+#~~~~~~~~~~~~~~~~~~ Step 3: Rebuild and publish VTPK files ~~~~~~~~~~~~~~~~~~#
+print("Step 3: Rebuilding and publishing vector tile packages...")
 start_time = time.time()  # Start timing
 vtpk_path = os.path.join(proj_path, "VectorTilePackages")
 desc = (
@@ -753,8 +695,8 @@ end_time = time.time()  # End timing
 print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes.\n")
 
 
-#~~~~~~~~~~~~~~~~~ Step 5: Clean up any remaining old files ~~~~~~~~~~~~~~~~~#
-print("Step 5: Cleaning up old files locally and in portal...")
+#~~~~~~~~~~~~~~~~~ Step 4: Clean up any remaining old files ~~~~~~~~~~~~~~~~~#
+print("Step 4: Cleaning up old files locally and in portal...")
 start_time = time.time()  # Start timing
 
 # Note: Using RegEx and sorting to find old layers to delete in arcgis online.
