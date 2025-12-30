@@ -169,106 +169,41 @@ def check_hosted_layer(profile, item_id):
         print(f"An error occurred: {e}")
 
 
-def fetch_all_features_by_chunks(layer, chunk_size=10000, retry_chunk_size=2000):
-    """Fetches all features from a hosted feature layer in chunks"""
-    stats = layer.query(out_statistics=[
-        {"statisticType": "MAX", 
-         "onStatisticField": "OBJECTID", 
-         "outStatisticFieldName": "max_id"}
-    ])
-    max_id = stats.features[0].attributes["max_id"]
-
-    dfs = []    # Empty list to append chunks to
-    failed_chunks = []      # Empty list to report *failed* chunks
-
-    def try_query(query_start, query_end):
-        where = f"OBJECTID >= {query_start} AND OBJECTID < {query_end}"
-        try:
-            chunk = layer.query(where=where, out_sr=2274)
-            if hasattr(chunk, 'sdf') and not chunk.sdf.empty:
-                return chunk.sdf
-        except Exception as e:
-            print(f"[Chunk Error] Skipping {where} — {e}")
-        return None
-
-    for oid_start in range(0, max_id + 1, chunk_size):
-        oid_end = min(oid_start + chunk_size, max_id + 1)
-        print(f"Querying: OBJECTID >= {oid_start} AND OBJECTID < {oid_end}")
-
-        df = try_query(oid_start, oid_end)
-
-        if df is not None:
-            dfs.append(df)
-        else:
-            # Retry with smaller sub-chunks
-            print(f"⚠️ Retrying with smaller chunks: {retry_chunk_size}")
-            for sub_start in range(oid_start, oid_end, retry_chunk_size):
-                sub_end = min(sub_start + retry_chunk_size, oid_end)
-                print(f"Retrying: OBJECTID >= {sub_start} "
-                      f"AND OBJECTID < {sub_end}")
-                sub_df = try_query(sub_start, sub_end)
-                if sub_df is not None:
-                    dfs.append(sub_df)
-                else:
-                    failed_chunks.append((sub_start, sub_end))
-
-    if failed_chunks:
-        print(f"\n⚠️ {len(failed_chunks)} sub-chunk(s) failed:")
-        for start, end in failed_chunks:
-            print(f"- OBJECTID range: {start} to {end - 1}")
-
-    if dfs:
-        return pd.concat(dfs, ignore_index=True)
-    else:
-        raise ValueError("No features retrieved from the layer.")
-
-
-def download_files(dpath, gdb_name, layer_name, item_id):
+def download_files(gdb_name, layer_name, item_id):
     """Downloads and saves a hosted feature layer using a spatial dataframe"""
 
-    new_gdb_path = os.path.join(str(downloads_dir), gdb_name)
-    new_fc = os.path.join(new_gdb_path, layer_name)
-    existing_gdb_path = os.path.join(str(dpath), gdb_name)
-    existing_fc = os.path.join(existing_gdb_path, layer_name)
+    # Set paths and evironment parameters
+    loc_data_path = os.path.join(root_dir, 'Locators', 'Data')
+    gdb_path = os.path.join(loc_data_path, gdb_name)
+    fc_path = os.path.join(gdb_path, layer_name)
+    arcpy.env.overwriteOutput = True
 
     try:
+        # Fetch layer if it exists and is accessible
         item = check_hosted_layer(agol_profile_name, item_id)
         if not item:
             raise ValueError(f"Could not find item with ID {item_id}")
-
         new_layer = item.layers[0]
-        sdf = fetch_all_features_by_chunks(new_layer)
 
-        # Ensure temp gdb exists
-        if not arcpy.Exists(new_gdb_path):
-            arcpy.CreateFileGDB_management(downloads_dir, gdb_name)
-        elif arcpy.Exists(new_fc):
-            arcpy.Delete_management(new_fc)
+        # Set up spatial dataframe from the hosted feature layer
+        # sdf = fetch_all_features_by_chunks(new_layer)
+        sdf = pd.DataFrame.spatial.from_layer(new_layer)
+        sdf.spatial.set_geometry('SHAPE', sr=2274)  # Set spatial reference
 
-        # Save spatial dataframe to feature class
-        sdf.spatial.to_featureclass(location=new_fc)
+        # Download layer using a spatial dataframe. Create gdb if needed
+        if not arcpy.Exists(gdb_path):
+            arcpy.CreateFileGDB_management(loc_data_path, gdb_name)
+            print(f"Geodatabase at '{gdb_path}' did not exist previously"
+                  f"Creating it and procceeding with download...")
+        else:
+            print(f"Saving '{layer_name}' to '{gdb_name}'...")
+
+        sdf.spatial.to_featureclass(location=fc_path)
+        print(f"'{layer_name}' successfully downloaded to '{fc_path}'\n")
 
     except Exception as e:
         print(f"[Download Error] {e}")
         return
-
-    try:
-        # Ensure that destination gdb exists
-        if not arcpy.Exists(existing_gdb_path):
-            arcpy.CreateFileGDB_management(dpath, gdb_name)
-        elif arcpy.Exists(existing_fc):
-            arcpy.Delete_management(existing_fc)
-
-        # Copy the downloaded fc to the final destination
-        arcpy.management.Copy(new_fc, existing_fc)
-        print(f"{layer_name} successfully saved to {existing_gdb_path}")
-
-        # Delete temp gdb when finished copying data
-        arcpy.Delete_management(new_gdb_path)
-        print(f"Temporary gdb in {new_gdb_path} has been deleted")
-
-    except Exception as e:
-        print(f"[Copy Error] {e}")
 
 
 def copy_files(source_layer, source_gdb, dest_layer, dest_gdb):
@@ -468,18 +403,20 @@ def publish_locator(profile, locname, locdata, desc, batchsize,
             loc_path=locdata, 
             out_sddraft=sddraft_path, 
             service_name=locname, 
-            server_type='MY_HOSTED_SERVICES', 
+            server_type='ARCGIS_SERVER',
+            copy_data_to_server=True,
             folder_name=hosted_folder, 
-            summary=desc, max_result_size=5,
+            summary=desc, 
+            max_result_size=5,
             max_batch_size=batchsize, 
             suggested_batch_size=batchsize, 
             overwrite_existing_service=True)
 
         # Step 2: Stage and upload the service definition
         arcpy.server.StageService(sddraft_path, sd_path)
+        server_url = enterprise_url + '/server'
         arcpy.UploadServiceDefinition_server(in_sd_file=sd_path, 
-                                             in_server=enterprise_url + 
-                                             '/server')
+                                             in_server=server_url)
     except Exception as exc:
         arcpy.AddError(f"An error occurred while trying to upload "
                        f"service definition. {exc}")
@@ -661,39 +598,35 @@ def hosted_file_cleanup(pattern, layer_type, start_index):
             print(f"Error deleting item {item.title}: {e}")
 
 
-#~~~~~~ Step 1: Verify that profiles exist and can validate correctly ~~~~~~#
-print("Step 1: Validating connectivity...")
-start_time = time.time()
-check_and_validate_profile(agol_profile_name)
-check_and_validate_profile(portal_profile_name)
-# check_local_conn(conn_type='SHARED', dirpath=root_dir)
-end_time = time.time()
-print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes.\n")
+# #~~~~~~ Step 1: Verify that profiles exist and can validate correctly ~~~~~~#
+# print("Step 1: Validating connectivity...")
+# start_time = time.time()
+# check_and_validate_profile(agol_profile_name)
+# check_and_validate_profile(portal_profile_name)
+# # check_local_conn(conn_type='SHARED', dirpath=root_dir)
+# end_time = time.time()
+# print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes.\n")
 
 
-#~~~~~~ Step 2: Download/copy layers that are needed for the locators ~~~~~~#
-print("Step 2: Downloading/copying layers that are needed for the locators..")
-start_time = time.time()  # Start timing
-download_files(
-    dpath = loc_download_path,
-    gdb_name = "LocatorData.gdb",
-    layer_name = ssap_name,
-    item_id = 'ab59956e886f403e8f427c2d675af4c3'
-    )
-download_files(
-    dpath = loc_download_path,
-    gdb_name = "LocatorData.gdb",
-    layer_name = rcl_name,
-    item_id = '075860be1be94e8785afd6da1b75944e'
-    )
-copy_files(
-    source_layer = r'MapData\DistanceMarkers',
-    source_gdb = 'C:\\Shares\\GIS\\Data\\Production.gdb',
-    dest_layer = 'DistanceMarkers',
-    dest_gdb = os.path.join(root_dir, "Locators", "Data", "LocatorData.gdb"),
-    )
-end_time = time.time()  # End timing
-print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes.\n")
+# #~~~~~~ Step 2: Download/copy layers that are needed for the locators ~~~~~~#
+# print("Step 2: Downloading/copying layers that are needed for the locators..")
+# start_time = time.time()  # Start timing
+# download_files(
+#     gdb_name = "LocatorData.gdb", layer_name = ssap_name,
+#     item_id = 'ab59956e886f403e8f427c2d675af4c3'
+#     )
+# download_files(
+#     gdb_name = "LocatorData.gdb", layer_name = rcl_name,
+#     item_id = '075860be1be94e8785afd6da1b75944e'
+#     )
+# copy_files(
+#     source_layer = r'MapData\DistanceMarkers',
+#     source_gdb = 'E:\\Data\\Production.gdb',
+#     dest_layer = 'DistanceMarkers',
+#     dest_gdb = os.path.join(root_dir, "Locators", "Data", "LocatorData.gdb"),
+#     )
+# end_time = time.time()  # End timing
+# print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes.\n")
 
 
 #~~~~~~~~~~~~ Step 3: Search for and find all relevant locators ~~~~~~~~~~~~#
@@ -714,7 +647,7 @@ create_composite_loc(
         os.path.join(locator_path, "StAddress_General.loc")]
     )
 publish_locator(profile=portal_profile_name, locname='Composite_General',
-                locdata=locator_path + r'\Composite_General.loc',
+                locdata=os.path.join(locator_path, 'Composite_General.loc'),
                 desc='Composite of point and street address locators. '
                 'Intended to be used by call plotting applications',
                 batchsize=1000, sharing='ORG',
@@ -729,12 +662,14 @@ create_individual_loc(layer='AddressPoints',
                       version="CURRENT_VERSION")
 publish_locator(profile=portal_profile_name, 
                 locname='StreetAddress_Standalone',
-                locdata=locator_path + r'\StreetAddress_Standalone.loc',
+                locdata=os.path.join(locator_path, 
+                                     'StreetAddress_Standalone.loc'),
                 desc='Streets-only locator for use in batch geocoding',
                 batchsize=5000, sharing='ORG', hosted_folder='Locators')
 publish_locator(profile=portal_profile_name, 
                 locname='PointAddress_Standalone',
-                locdata=locator_path + r'\PointAddress_Standalone.loc',
+                locdata=os.path.join(locator_path, 
+                                     'PointAddress_Standalone.loc'),
                 desc='Address-only locator for use in batch geocoding',
                 batchsize=5000, sharing='ORG', hosted_folder='Locators')
 
@@ -777,68 +712,68 @@ end_time = time.time()  # End timing
 print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes.\n")
 
 
-#~~~~~~~~~~~~~~~~~~ Step 4: Rebuild and publish VTPK files ~~~~~~~~~~~~~~~~~~#
-print("Step 4: Rebuilding and publishing vector tile packages...")
-start_time = time.time()  # Start timing
-vtpk_path = os.path.join(proj_path, "VectorTilePackages")
-desc = (
-    "Basemap of Shelby County, TN in the form of a vector tile layer. "
-    "This basemap includes layers like address points and road centerlines "
-    "that are critical for 9-1-1 call taking. \n"
-    "This basemap is intended to be used as a background for "
-    "dispatch mapping applications"
-)
+# #~~~~~~~~~~~~~~~~~~ Step 4: Rebuild and publish VTPK files ~~~~~~~~~~~~~~~~~~#
+# print("Step 4: Rebuilding and publishing vector tile packages...")
+# start_time = time.time()  # Start timing
+# vtpk_path = os.path.join(proj_path, "VectorTilePackages")
+# desc = (
+#     "Basemap of Shelby County, TN in the form of a vector tile layer. "
+#     "This basemap includes layers like address points and road centerlines "
+#     "that are critical for 9-1-1 call taking. \n"
+#     "This basemap is intended to be used as a background for "
+#     "dispatch mapping applications"
+# )
 
-# Note: the itemIDs to replace are the vector tile packages themselves, 
-# NOT the hosted layers
-create_vtpk(proj_path=proj_path, 
-            proj_name=f'Radius Dispatch Map.aprx', 
-            map_index=0, 
-            vtpkname='WithoutImagery')
-cleanup_local_files(dirpath=vtpk_path, 
-                    filetype=r'.vtpk', 
-                    pattern='WithoutImagery', 
-                    del_index=1)
-publish_vtpk(itemid='e39d1c8c10e9469d8c66f1d2745f12aa', 
-             name='WithoutImagery', 
-             description=desc)
+# # Note: the itemIDs to replace are the vector tile packages themselves, 
+# # NOT the hosted layers
+# create_vtpk(proj_path=proj_path, 
+#             proj_name=f'Radius Dispatch Map.aprx', 
+#             map_index=0, 
+#             vtpkname='WithoutImagery')
+# cleanup_local_files(dirpath=vtpk_path, 
+#                     filetype=r'.vtpk', 
+#                     pattern='WithoutImagery', 
+#                     del_index=1)
+# publish_vtpk(itemid='e39d1c8c10e9469d8c66f1d2745f12aa', 
+#              name='WithoutImagery', 
+#              description=desc)
 
-create_vtpk(proj_path=proj_path, 
-            proj_name=f'Dispatch Map.aprx', 
-            map_index=1, vtpkname='WithImagery')
-cleanup_local_files(dirpath=vtpk_path, 
-                    filetype=r'.vtpk', 
-                    pattern='WithImagery', 
-                    del_index=1)
-publish_vtpk(itemid='45e01684cb5d43179521d03b4cdec3a2', 
-             name='WithImagery', 
-             description=desc)
+# create_vtpk(proj_path=proj_path, 
+#             proj_name=f'Dispatch Map.aprx', 
+#             map_index=1, vtpkname='WithImagery')
+# cleanup_local_files(dirpath=vtpk_path, 
+#                     filetype=r'.vtpk', 
+#                     pattern='WithImagery', 
+#                     del_index=1)
+# publish_vtpk(itemid='45e01684cb5d43179521d03b4cdec3a2', 
+#              name='WithImagery', 
+#              description=desc)
 
-end_time = time.time()  # End timing
-print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes.\n")
+# end_time = time.time()  # End timing
+# print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes.\n")
 
 
-#~~~~~~~~~~~~~~~~~ Step 5: Clean up any remaining old files ~~~~~~~~~~~~~~~~~#
-print("Step 5: Cleaning up old files locally and in portal...")
-start_time = time.time()  # Start timing
+# #~~~~~~~~~~~~~~~~~ Step 5: Clean up any remaining old files ~~~~~~~~~~~~~~~~~#
+# print("Step 5: Cleaning up old files locally and in portal...")
+# start_time = time.time()  # Start timing
 
-# Note: Using RegEx and sorting to find old layers to delete in arcgis online.
-# Be careful with RegEx edits.
-hosted_file_cleanup(pattern=r"WithoutImagery_\d{14}", 
-                    layer_type=r"Vector Tile Package", 
-                    start_index=0)
-hosted_file_cleanup(pattern=r"WithoutImagery_\d{4}_\d{2}_\d{2}_\d{2}_\d{2}", 
-                    layer_type=r"Vector Tile Service", 
-                    start_index=0)
-hosted_file_cleanup(pattern=r"WithImagery_\d{14}", 
-                    layer_type=r"Vector Tile Package", 
-                    start_index=0)
-hosted_file_cleanup(pattern=r"With_Imagery_\d{4}_\d{2}_\d{2}_\d{2}_\d{2}", 
-                    layer_type=r"Vector Tile Service", 
-                    start_index=0)
-print("Done cleaning up old files")
+# # Note: Using RegEx and sorting to find old layers to delete in arcgis online.
+# # Be careful with RegEx edits.
+# hosted_file_cleanup(pattern=r"WithoutImagery_\d{14}", 
+#                     layer_type=r"Vector Tile Package", 
+#                     start_index=0)
+# hosted_file_cleanup(pattern=r"WithoutImagery_\d{4}_\d{2}_\d{2}_\d{2}_\d{2}", 
+#                     layer_type=r"Vector Tile Service", 
+#                     start_index=0)
+# hosted_file_cleanup(pattern=r"WithImagery_\d{14}", 
+#                     layer_type=r"Vector Tile Package", 
+#                     start_index=0)
+# hosted_file_cleanup(pattern=r"With_Imagery_\d{4}_\d{2}_\d{2}_\d{2}_\d{2}", 
+#                     layer_type=r"Vector Tile Service", 
+#                     start_index=0)
+# print("Done cleaning up old files")
 
-end_time = time.time()  # End timing
-print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes.\n")
-print(" ")  # Printing space for legibility of returned text
+# end_time = time.time()  # End timing
+# print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes.\n")
+# print(" ")  # Printing space for legibility of returned text
 
