@@ -14,7 +14,7 @@ import pandas as pd
 
 # Critical parameters. Edit as needed
 root_dir = 'C:\\Automation\\DispatchMapping'
-proj_path = 'C:\\Shares\\GIS\\DispatchMapping'
+proj_path = 'E:\\DispatchMapping'
 agol_profile_name = 'agol'
 portal_profile_name = 'portal'
 rcl_re_values = ['rcl', 'road', 'centerline']
@@ -598,35 +598,35 @@ def hosted_file_cleanup(pattern, layer_type, start_index):
             print(f"Error deleting item {item.title}: {e}")
 
 
-# #~~~~~~ Step 1: Verify that profiles exist and can validate correctly ~~~~~~#
-# print("Step 1: Validating connectivity...")
-# start_time = time.time()
-# check_and_validate_profile(agol_profile_name)
-# check_and_validate_profile(portal_profile_name)
-# # check_local_conn(conn_type='SHARED', dirpath=root_dir)
-# end_time = time.time()
-# print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes.\n")
+#~~~~~~ Step 1: Verify that profiles exist and can validate correctly ~~~~~~#
+print("Step 1: Validating connectivity...")
+start_time = time.time()
+check_and_validate_profile(agol_profile_name)
+check_and_validate_profile(portal_profile_name)
+# check_local_conn(conn_type='SHARED', dirpath=root_dir)
+end_time = time.time()
+print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes.\n")
 
 
-# #~~~~~~ Step 2: Download/copy layers that are needed for the locators ~~~~~~#
-# print("Step 2: Downloading/copying layers that are needed for the locators..")
-# start_time = time.time()  # Start timing
-# download_files(
-#     gdb_name = "LocatorData.gdb", layer_name = ssap_name,
-#     item_id = 'ab59956e886f403e8f427c2d675af4c3'
-#     )
-# download_files(
-#     gdb_name = "LocatorData.gdb", layer_name = rcl_name,
-#     item_id = '075860be1be94e8785afd6da1b75944e'
-#     )
-# copy_files(
-#     source_layer = r'MapData\DistanceMarkers',
-#     source_gdb = 'E:\\Data\\Production.gdb',
-#     dest_layer = 'DistanceMarkers',
-#     dest_gdb = os.path.join(root_dir, "Locators", "Data", "LocatorData.gdb"),
-#     )
-# end_time = time.time()  # End timing
-# print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes.\n")
+#~~~~~~ Step 2: Download/copy layers that are needed for the locators ~~~~~~#
+print("Step 2: Downloading/copying layers that are needed for the locators..")
+start_time = time.time()  # Start timing
+download_files(
+    gdb_name = "LocatorData.gdb", layer_name = ssap_name,
+    item_id = 'ab59956e886f403e8f427c2d675af4c3'
+    )
+download_files(
+    gdb_name = "LocatorData.gdb", layer_name = rcl_name,
+    item_id = '075860be1be94e8785afd6da1b75944e'
+    )
+copy_files(
+    source_layer = r'MapData\DistanceMarkers',
+    source_gdb = 'E:\\Data\\Production.gdb',
+    dest_layer = 'DistanceMarkers',
+    dest_gdb = os.path.join(root_dir, "Locators", "Data", "LocatorData.gdb"),
+    )
+end_time = time.time()  # End timing
+print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes.\n")
 
 
 #~~~~~~~~~~~~ Step 3: Search for and find all relevant locators ~~~~~~~~~~~~#
@@ -712,68 +712,67 @@ end_time = time.time()  # End timing
 print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes.\n")
 
 
-# #~~~~~~~~~~~~~~~~~~ Step 4: Rebuild and publish VTPK files ~~~~~~~~~~~~~~~~~~#
-# print("Step 4: Rebuilding and publishing vector tile packages...")
-# start_time = time.time()  # Start timing
-# vtpk_path = os.path.join(proj_path, "VectorTilePackages")
-# desc = (
-#     "Basemap of Shelby County, TN in the form of a vector tile layer. "
-#     "This basemap includes layers like address points and road centerlines "
-#     "that are critical for 9-1-1 call taking. \n"
-#     "This basemap is intended to be used as a background for "
-#     "dispatch mapping applications"
-# )
+#~~~~~~~~~~~~~~~~~~ Step 4: Rebuild and publish VTPK files ~~~~~~~~~~~~~~~~~~#
+print("Step 4: Rebuilding and publishing vector tile packages...")
+start_time = time.time()  # Start timing
+vtpk_path = os.path.join(proj_path, "VectorTilePackages")
+desc = (
+    "Basemap of Shelby County, TN in the form of a vector tile layer. "
+    "This basemap includes layers like address points and road centerlines "
+    "that are critical for 9-1-1 call taking. \n"
+    "This basemap is intended to be used as a background for "
+    "dispatch mapping applications"
+)
 
-# # Note: the itemIDs to replace are the vector tile packages themselves, 
-# # NOT the hosted layers
-# create_vtpk(proj_path=proj_path, 
-#             proj_name=f'Radius Dispatch Map.aprx', 
-#             map_index=0, 
-#             vtpkname='WithoutImagery')
-# cleanup_local_files(dirpath=vtpk_path, 
-#                     filetype=r'.vtpk', 
-#                     pattern='WithoutImagery', 
-#                     del_index=1)
-# publish_vtpk(itemid='e39d1c8c10e9469d8c66f1d2745f12aa', 
-#              name='WithoutImagery', 
-#              description=desc)
+# Note: the itemIDs to replace are the vector tile packages themselves, 
+# NOT the hosted layers
+create_vtpk(proj_path=proj_path, 
+            proj_name='Dispatch Map.aprx', 
+            map_index=0, 
+            vtpkname='WithoutImagery')
+cleanup_local_files(dirpath=vtpk_path, 
+                    filetype='.vtpk', 
+                    pattern='WithoutImagery', 
+                    del_index=1)
+publish_vtpk(itemid='e39d1c8c10e9469d8c66f1d2745f12aa', 
+             name='WithoutImagery', 
+             description=desc)
 
-# create_vtpk(proj_path=proj_path, 
-#             proj_name=f'Dispatch Map.aprx', 
-#             map_index=1, vtpkname='WithImagery')
-# cleanup_local_files(dirpath=vtpk_path, 
-#                     filetype=r'.vtpk', 
-#                     pattern='WithImagery', 
-#                     del_index=1)
-# publish_vtpk(itemid='45e01684cb5d43179521d03b4cdec3a2', 
-#              name='WithImagery', 
-#              description=desc)
+create_vtpk(proj_path=proj_path, 
+            proj_name='Dispatch Map.aprx', 
+            map_index=1, vtpkname='WithImagery')
+cleanup_local_files(dirpath=vtpk_path, 
+                    filetype='.vtpk', 
+                    pattern='WithImagery', 
+                    del_index=1)
+publish_vtpk(itemid='45e01684cb5d43179521d03b4cdec3a2', 
+             name='WithImagery', 
+             description=desc)
 
-# end_time = time.time()  # End timing
-# print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes.\n")
+end_time = time.time()  # End timing
+print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes.\n")
 
 
-# #~~~~~~~~~~~~~~~~~ Step 5: Clean up any remaining old files ~~~~~~~~~~~~~~~~~#
-# print("Step 5: Cleaning up old files locally and in portal...")
-# start_time = time.time()  # Start timing
+#~~~~~~~~~~~~~~~~~ Step 5: Clean up any remaining old files ~~~~~~~~~~~~~~~~~#
+print("Step 5: Cleaning up old files locally and in portal...")
+start_time = time.time()  # Start timing
 
-# # Note: Using RegEx and sorting to find old layers to delete in arcgis online.
-# # Be careful with RegEx edits.
-# hosted_file_cleanup(pattern=r"WithoutImagery_\d{14}", 
-#                     layer_type=r"Vector Tile Package", 
-#                     start_index=0)
-# hosted_file_cleanup(pattern=r"WithoutImagery_\d{4}_\d{2}_\d{2}_\d{2}_\d{2}", 
-#                     layer_type=r"Vector Tile Service", 
-#                     start_index=0)
-# hosted_file_cleanup(pattern=r"WithImagery_\d{14}", 
-#                     layer_type=r"Vector Tile Package", 
-#                     start_index=0)
-# hosted_file_cleanup(pattern=r"With_Imagery_\d{4}_\d{2}_\d{2}_\d{2}_\d{2}", 
-#                     layer_type=r"Vector Tile Service", 
-#                     start_index=0)
-# print("Done cleaning up old files")
+# Note: Using RegEx and sorting to find old layers to delete in arcgis online.
+# Be careful with RegEx edits.
+hosted_file_cleanup(pattern=r"WithoutImagery_\d{14}", 
+                    layer_type=r"Vector Tile Package", 
+                    start_index=0)
+hosted_file_cleanup(pattern=r"WithoutImagery_\d{4}_\d{2}_\d{2}_\d{2}_\d{2}", 
+                    layer_type=r"Vector Tile Service", 
+                    start_index=0)
+hosted_file_cleanup(pattern=r"WithImagery_\d{14}", 
+                    layer_type=r"Vector Tile Package", 
+                    start_index=0)
+hosted_file_cleanup(pattern=r"With_Imagery_\d{4}_\d{2}_\d{2}_\d{2}_\d{2}", 
+                    layer_type=r"Vector Tile Service", 
+                    start_index=0)
+print("Done cleaning up old files")
 
-# end_time = time.time()  # End timing
-# print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes.\n")
-# print(" ")  # Printing space for legibility of returned text
-
+end_time = time.time()  # End timing
+print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes.\n")
+print(" ")  # Printing space for legibility of returned text
