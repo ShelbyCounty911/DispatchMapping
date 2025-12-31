@@ -1,33 +1,37 @@
 @echo off
+setlocal enabledelayedexpansion
 
 :: ======================================================================
 :: SCRIPT: Dispatch Mapping Workflow - Vector Tile Packages Only
 :: CLIENT: Shelby County 9-1-1 of TN
-:: PURPOSE: Executes locator building and sharing logic
 :: ======================================================================
 
-:: Set title of cmd window for easier identification
 title Dispatch Mapping: Rebuild and/or publish vector tile packages only
 
-:: 1. Define the path to the ArcGIS Pro python interpreter (or equivalent)
+:: 1. Define Paths
 set ARCPY_EXE="C:\Program Files\ArcGIS\Pro\bin\Python\envs\arcgispro-py3\python.exe"
-echo Using interpreter: "C:\Program Files\ArcGIS\Pro\bin\Python\envs\arcgispro-py3\python.exe"
-echo.
-
-:: 2. Define the path to the Python script that contains locator logic
 set SCRIPT_PATH="C:\Automation\DispatchMapping\DispatchMapping\vectortilepackages.py"
-echo Location of script: "C:\Automation\DispatchMapping\DispatchMapping\vectortilepackages.py"
-echo.
+set LOG_FILE="C:\Automation\DispatchMapping\Logs\vtpk_build_history.log"
 
-echo Initializing locator build and share process...
-:: 3. %ARCPY_EXE% %SCRIPT_PATH%
-echo.
+:: Ensure Log folder exists
+if not exist "C:\Automation\DispatchMapping\Logs" mkdir "C:\Automation\DispatchMapping\Logs"
 
-:: 4. Check for success
+echo [PROCESS] Starting vector tile package update at %DATE% %TIME%
+echo [PROCESS] Starting vector tile package update at %DATE% %TIME% >> %LOG_FILE%
+
+:: 2. Execute Python Script
+%ARCPY_EXE% %SCRIPT_PATH%
+
+:: 3. Check for success and log result
 if %ERRORLEVEL% EQU 0 (
-    echo [SUCCESS] Mapping workflow completed at %TIME%
+    echo [SUCCESS] Completed at %TIME%
+    echo [SUCCESS] Completed at %TIME% >> %LOG_FILE%
 ) else (
-    echo [FAILURE] Script failed with error code %ERRORLEVEL%
+    echo [FAILURE] Script failed with error code %ERRORLEVEL% at %TIME%
+    echo [FAILURE] Script failed with error code %ERRORLEVEL% at %TIME% >> %LOG_FILE%
 )
 
+echo.
+echo Log updated at: %LOG_FILE%
+echo.
 pause
