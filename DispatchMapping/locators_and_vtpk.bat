@@ -9,10 +9,10 @@ setlocal enabledelayedexpansion
 title Dispatch Mapping: Rebuild and/or publish VTPKs and Locators
 
 :: 1. Define Paths
-set ARCPY_EXE="C:\Program Files\ArcGIS\Pro\bin\Python\envs\arcgispro-py3\python.exe"
-set LOC_SCRIPT_PATH="C:\Automation\DispatchMapping\DispatchMapping\locators.py"
-set VTPK_SCRIPT_PATH="C:\Automation\DispatchMapping\DispatchMapping\vectortilepackages.py"
-set LOG_FILE="C:\Automation\DispatchMapping\Logs\vtpk_build_history.log"
+set ARCPY_EXE=C:\Program Files\ArcGIS\Pro\bin\Python\envs\arcgispro-py3\python.exe
+set LOC_SCRIPT_PATH=C:\Automation\DispatchMapping\DispatchMapping\locators.py
+set VTPK_SCRIPT_PATH=C:\Automation\DispatchMapping\DispatchMapping\vectortilepackages.py
+set LOG_FILE=C:\Automation\DispatchMapping\Logs\vtpk_build_history.log
 
 :: Track overall success (0 = Good, 1 = Something Failed)
 set OVERALL_ERROR=0
@@ -23,7 +23,7 @@ echo [PROCESS] Starting update at %DATE% %TIME% >> %LOG_FILE%
 
 :: 2. Execute Locators
 echo [STEP 1] Running Locators...
-%ARCPY_EXE% %LOC_SCRIPT_PATH%
+"%ARCPY_EXE%" "%LOC_SCRIPT_PATH%"
 if %ERRORLEVEL% NEQ 0 (
     set OVERALL_ERROR=1
     echo [ERROR] Locators failed at %TIME% >> %LOG_FILE%
@@ -31,7 +31,7 @@ if %ERRORLEVEL% NEQ 0 (
 
 :: 3. Execute VTPKs
 echo [STEP 2] Running Vector Tile Packages...
-%ARCPY_EXE% %VTPK_SCRIPT_PATH%
+"%ARCPY_EXE%" "%VTPK_SCRIPT_PATH%"
 if %ERRORLEVEL% NEQ 0 (
     set OVERALL_ERROR=1
     echo [ERROR] VTPK failed at %TIME% >> %LOG_FILE%
