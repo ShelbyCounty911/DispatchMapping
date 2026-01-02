@@ -65,8 +65,8 @@ def validate_profile(profile):
             print(f"Successfully connected to {profile}")
             return True
         return False
-    except Exception as e:
-        print(f"Could not connect using '{profile}': {e}")
+    except:
+        print(f"Could not connect using '{profile}'")
         print("Reminder: profiles are saved in the .arcgisprofile file "
               "that can be found in 'C:\\Users\\<User Name>'\n")
         return False
