@@ -68,7 +68,7 @@ def check_hosted_layer(profile, item_id):
     """Check for the hosted layers that are needed to build geocoders"""
     # Note: 'prof' is included here to allow for downloads in multiple portals
 
-    gis = GIS(profile=profile, verify_cert=False)  # Load saved profile
+    gis = GIS(profile=profile, verify_cert=True)  # Load saved profile
 
     try:    # Get item based on item id
         item = gis.content.get(item_id)     # Get item based on the item id
@@ -309,7 +309,7 @@ def publish_locator(profile, locname, locdata, desc, batchsize,
     # Define paths and connect to portal
     sddraft_path = os.path.join(downloads_dir, locname + ".sddraft")
     sd_path = os.path.join(downloads_dir, locname + ".sd")
-    gis = GIS(profile=profile, verify_cert=False)
+    gis = GIS(profile=profile, verify_cert=True)
 
     try:    # Attempt to publish locator
         # Step 1: Create a definition draft

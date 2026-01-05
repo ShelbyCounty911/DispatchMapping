@@ -90,7 +90,7 @@ def publish_vtpk(itemid, name, description):
     '''Publish and replace existing hosted tile layers to preserve ItemIDs'''
 
     # Connect to arcgis online using a saved profile and set static params
-    gis = GIS(profile='agol', verify_cert=False)
+    gis = GIS(profile='agol', verify_cert=True)
     date_time = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
     dirpath = os.path.join(root_dir, "VectorTilePackages")
     arcpy.env.overwriteOutput = True
@@ -174,7 +174,7 @@ def hosted_file_cleanup(pattern, layer_type, start_index):
     """Clean up old vector tile packages from arcgis online"""
 
     # Connect to arcgis online and list all services based on layer type
-    gis = GIS(profile='agol', verify_cert=False)
+    gis = GIS(profile='agol', verify_cert=True)
     results = gis.content.search(query="*", 
                                  item_type=layer_type, 
                                  max_items=100)
