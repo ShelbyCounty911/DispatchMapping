@@ -237,6 +237,17 @@ publish_vtpk(itemid='45e01684cb5d43179521d03b4cdec3a2',
              name='WithImagery', 
              description=desc)
 
+create_vtpk(proj_path=proj_path, 
+            proj_name='Dispatch Map.aprx', 
+            map_index=1, vtpkname='RapidSOS_Style')
+cleanup_local_files(dirpath=vtpk_path, 
+                    filetype='.vtpk', 
+                    pattern='RapidSOS_Style', 
+                    del_index=1)
+publish_vtpk(itemid='na', 
+             name='RapidSOS_Style', 
+             description=desc)
+
 end_time = time.time()  # End timing
 print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes.\n")
 
@@ -257,6 +268,12 @@ hosted_file_cleanup(pattern=r"WithImagery_\d{14}",
                     layer_type=r"Vector Tile Package", 
                     start_index=0)
 hosted_file_cleanup(pattern=r"With_Imagery_\d{4}_\d{2}_\d{2}_\d{2}_\d{2}", 
+                    layer_type=r"Vector Tile Service", 
+                    start_index=0)
+hosted_file_cleanup(pattern=r"RapidSOS_Style_\d{14}", 
+                    layer_type=r"Vector Tile Package", 
+                    start_index=0)
+hosted_file_cleanup(pattern=r"RapidSOS_Style_\d{4}_\d{2}_\d{2}_\d{2}_\d{2}", 
                     layer_type=r"Vector Tile Service", 
                     start_index=0)
 print("Done cleaning up old files")
