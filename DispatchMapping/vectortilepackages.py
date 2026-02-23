@@ -244,7 +244,7 @@ cleanup_local_files(dirpath=vtpk_path,
                     filetype='.vtpk', 
                     pattern='RapidSOS_Style', 
                     del_index=1)
-publish_vtpk(itemid='na', 
+publish_vtpk(itemid='e3ff47bdfb7f4bf797f1916a35361b6a', 
              name='RapidSOS_Style', 
              description=desc)
 
