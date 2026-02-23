@@ -4,14 +4,14 @@
     <SchemaVersion>2.0</SchemaVersion>
     <ProjectGuid>179fee06-490c-4afe-a6c1-f3a461c33780</ProjectGuid>
     <ProjectHome>.</ProjectHome>
-    <StartupFile>setup.py</StartupFile>
+    <StartupFile>vectortilepackages.py</StartupFile>
     <SearchPath>
     </SearchPath>
     <WorkingDirectory>.</WorkingDirectory>
     <OutputPath>.</OutputPath>
     <Name>DispatchMapping</Name>
     <RootNamespace>DispatchMapping</RootNamespace>
-    <InterpreterId>Global|VisualStudio|arcgispro-py3</InterpreterId>
+    <InterpreterId>Global|VisualStudio|ArcGIS Pro Python</InterpreterId>
     <IsWindowsApplication>False</IsWindowsApplication>
   </PropertyGroup>
   <PropertyGroup Condition=" '$(Configuration)' == 'Debug' ">
@@ -28,6 +28,7 @@
     <Compile Include="vectortilepackages.py" />
   </ItemGroup>
   <ItemGroup>
+    <InterpreterReference Include="Global|VisualStudio|ArcGIS Pro Python" />
     <InterpreterReference Include="Global|VisualStudio|arcgispro-py3" />
   </ItemGroup>
   <ItemGroup>

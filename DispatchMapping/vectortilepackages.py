@@ -92,7 +92,7 @@ def publish_vtpk(itemid, name, description):
     # Connect to arcgis online using a saved profile and set static params
     gis = GIS(profile='agol', verify_cert=True)
     date_time = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
-    dirpath = os.path.join(root_dir, "VectorTilePackages")
+    dirpath = os.path.join(proj_path, "VectorTilePackages")
     arcpy.env.overwriteOutput = True
 
     # Fetch local vtpk file
@@ -109,8 +109,8 @@ def publish_vtpk(itemid, name, description):
 
     # Upload vector tile package file to arcgis online
     item_properties = {
-        "title": f"RadiusBasemap_{name}_{date_time}",
-        "tags": 'Radius',
+        "title": f"Basemap_{name}_{date_time}",
+        "tags": 'VTPK',
         "type": 'Vector Tile Package',
         "category": 'Vector Tile Package',
         "description": description,
@@ -239,7 +239,7 @@ publish_vtpk(itemid='45e01684cb5d43179521d03b4cdec3a2',
 
 create_vtpk(proj_path=proj_path, 
             proj_name='Dispatch Map.aprx', 
-            map_index=1, vtpkname='RapidSOS_Style')
+            map_index=2, vtpkname='RapidSOS_Style')
 cleanup_local_files(dirpath=vtpk_path, 
                     filetype='.vtpk', 
                     pattern='RapidSOS_Style', 
