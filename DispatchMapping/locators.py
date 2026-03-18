@@ -1,467 +1,685 @@
-### Script that creates/rebuilds locators for use in dispatch mapping apps
-### Requires arcpy and an ArcGIS Pro license
-### For documentation, see https://github.com/ShelbyCounty911/DispatchMapping
+﻿"""
+create_locators.py
 
-import arcpy
+Builds and publishes ArcGIS address locators for use in dispatch mapping apps.
+Requires arcpy and an ArcGIS Pro license.
+
+Workflow:
+    1. Copy/download source data into a local staging GDB.
+    2. Create or rebuild individual locators (point address, street, POI).
+    3. Assemble composite locators from individual ones.
+    4. Publish all locators to the enterprise portal.
+
+For full documentation see: https://github.com/ShelbyCounty911/DispatchMapping
+"""
+
 import os
 import re
+import time
+import arcpy
 import pandas as pd
 from arcgis.gis import GIS
-import time
 
 
-# Critical parameters. Edit as needed
-root_dir = 'C:\\Automation\\DispatchMapping'
-agol_profile_name = 'agol'
-portal_profile_name = 'portal'
-rcl_re_values = ['rcl', 'road', 'centerline']
-ssap_re_values = ['ssap', 'address', 'structure']
-poi_re_values = ['poi', 'point_of_interest', "marker", "mrk"]
-ssap_field_mapping = ['PointAddress.FEATURE_ID AddressPoints.OBJECTID',
-                      'PointAddress.HOUSE_NUMBER AddressPoints.stnum',
-                      'PointAddress.STREET_PREFIX_DIR AddressPoints.predir',
-                      'PointAddress.STREET_PREFIX_TYPE AddressPoints.pretype',
-                      'PointAddress.STREET_NAME AddressPoints.name',
-                      'PointAddress.STREET_SUFFIX_TYPE AddressPoints.type',
-                      'PointAddress.STREET_SUFFIX_DIR AddressPoints.sufdir',
-                      'PointAddress.FULL_STREET_NAME AddressPoints.address',
-                      'PointAddress.SUB_ADDRESS_UNIT AddressPoints.unit_num',
-                      'PointAddress.SUB_ADDRESS_UNIT_TYPE AddressPoints.unit_type',
-                      'PointAddress.SUB_ADDRESS_LEVEL AddressPoints.floor',
-                      'PointAddress.SUB_ADDRESS_BUILDING_UNIT AddressPoints.building',
-                      'PointAddress.CITY AddressPoints.city',
-                      'PointAddress.SUBREGION AddressPoints.county',
-                      'PointAddress.REGION_ABBR AddressPoints.state',
-                      'PointAddress.POSTAL AddressPoints.zip',
-                      'PointAddress.POSTAL_EXT AddressPoints.zip4']
-rcl_field_mapping = ['StreetAddress.FEATURE_ID RoadCenterlines.OBJECTID',
-                     'StreetAddress.HOUSE_NUMBER_FROM_LEFT RoadCenterlines.l_f_add',
-                     'StreetAddress.HOUSE_NUMBER_TO_LEFT RoadCenterlines.l_t_add',
-                     'StreetAddress.HOUSE_NUMBER_FROM_RIGHT RoadCenterlines.r_f_add',
-                     'StreetAddress.HOUSE_NUMBER_TO_RIGHT RoadCenterlines.r_t_add',
-                     'StreetAddress.STREET_PREFIX_DIR RoadCenterlines.predir',
-                     'StreetAddress.STREET_PREFIX_TYPE RoadCenterlines.pretype',
-                     'StreetAddress.STREET_NAME RoadCenterlines.name',
-                     'StreetAddress.STREET_SUFFIX_TYPE RoadCenterlines.type',
-                     'StreetAddress.STREET_SUFFIX_DIR RoadCenterlines.sufdir',
-                     'StreetAddress.CITY_LEFT RoadCenterlines.city_l',
-                     'StreetAddress.CITY_RIGHT RoadCenterlines.city_r',
-                     'StreetAddress.SUBREGION_LEFT RoadCenterlines.county_l',
-                     'StreetAddress.SUBREGION_RIGHT RoadCenterlines.county_r',
-                     'StreetAddress.REGION_ABBR_LEFT RoadCenterlines.state_l',
-                     'StreetAddress.REGION_ABBR_RIGHT RoadCenterlines.state_r',
-                     'StreetAddress.POSTAL_LEFT RoadCenterlines.zip_l',
-                     'StreetAddress.POSTAL_RIGHT RoadCenterlines.zip_r']
-poi_field_mapping = ['POI.PLACE_NAME DistanceMarkers.gcLabel4']
+# ---------------------------------------------------------------------------
+# Critical parameters — edit as needed
+# ---------------------------------------------------------------------------
 
-# Optional/default parameters. Edit as needed
-enterprise_url = 'https://arcgis.shelbycounty911.org'
-locator_path = os.path.join(root_dir, "Locators")
-loc_download_path = os.path.join(locator_path, 'Data')
-ssap_name = 'AddressPoints'  # Used when saving files in local GDBs
-rcl_name = 'RoadCenterlines'  # Used when saving files in local GDBs
-home_dir = os.path.expanduser("~")
-downloads_dir = f"{home_dir}\\AppData\\Local\\Temp"  # Temp downloads location
+ROOT_DIR = r"C:\Automation\DispatchMapping"
+AGOL_PROFILE = "agol"
+PORTAL_PROFILE = "portal"
+ENTERPRISE_URL = "https://arcgis.shelbycounty911.org"
+
+# Layer-name keywords used to infer locator role via regex
+RCL_KEYWORDS = ["rcl", "road", "centerline"]
+SSAP_KEYWORDS = ["ssap", "address", "structure"]
+POI_KEYWORDS = ["poi", "point_of_interest", "marker", "mrk"]
+
+# ---------------------------------------------------------------------------
+# Field mappings
+# ---------------------------------------------------------------------------
+
+SSAP_FIELD_MAPPING = [
+    "PointAddress.FEATURE_ID AddressPoints.OBJECTID",
+    "PointAddress.HOUSE_NUMBER AddressPoints.stnum",
+    "PointAddress.STREET_PREFIX_DIR AddressPoints.predir",
+    "PointAddress.STREET_PREFIX_TYPE AddressPoints.pretype",
+    "PointAddress.STREET_NAME AddressPoints.name",
+    "PointAddress.STREET_SUFFIX_TYPE AddressPoints.type",
+    "PointAddress.STREET_SUFFIX_DIR AddressPoints.sufdir",
+    "PointAddress.FULL_STREET_NAME AddressPoints.address",
+    "PointAddress.SUB_ADDRESS_UNIT AddressPoints.unit_num",
+    "PointAddress.SUB_ADDRESS_UNIT_TYPE AddressPoints.unit_type",
+    "PointAddress.SUB_ADDRESS_LEVEL AddressPoints.floor",
+    "PointAddress.SUB_ADDRESS_BUILDING_UNIT AddressPoints.building",
+    "PointAddress.CITY AddressPoints.city",
+    "PointAddress.SUBREGION AddressPoints.county",
+    "PointAddress.REGION_ABBR AddressPoints.state",
+    "PointAddress.POSTAL AddressPoints.zip",
+    "PointAddress.POSTAL_EXT AddressPoints.zip4",
+]
+
+RCL_FIELD_MAPPING = [
+    "StreetAddress.FEATURE_ID RoadCenterlines.OBJECTID",
+    "StreetAddress.HOUSE_NUMBER_FROM_LEFT RoadCenterlines.l_f_add",
+    "StreetAddress.HOUSE_NUMBER_TO_LEFT RoadCenterlines.l_t_add",
+    "StreetAddress.HOUSE_NUMBER_FROM_RIGHT RoadCenterlines.r_f_add",
+    "StreetAddress.HOUSE_NUMBER_TO_RIGHT RoadCenterlines.r_t_add",
+    "StreetAddress.STREET_PREFIX_DIR RoadCenterlines.predir",
+    "StreetAddress.STREET_PREFIX_TYPE RoadCenterlines.pretype",
+    "StreetAddress.STREET_NAME RoadCenterlines.name",
+    "StreetAddress.STREET_SUFFIX_TYPE RoadCenterlines.type",
+    "StreetAddress.STREET_SUFFIX_DIR RoadCenterlines.sufdir",
+    "StreetAddress.CITY_LEFT RoadCenterlines.city_l",
+    "StreetAddress.CITY_RIGHT RoadCenterlines.city_r",
+    "StreetAddress.SUBREGION_LEFT RoadCenterlines.county_l",
+    "StreetAddress.SUBREGION_RIGHT RoadCenterlines.county_r",
+    "StreetAddress.REGION_ABBR_LEFT RoadCenterlines.state_l",
+    "StreetAddress.REGION_ABBR_RIGHT RoadCenterlines.state_r",
+    "StreetAddress.POSTAL_LEFT RoadCenterlines.zip_l",
+    "StreetAddress.POSTAL_RIGHT RoadCenterlines.zip_r",
+]
+
+POI_FIELD_MAPPING = ["POI.PLACE_NAME DistanceMarkers.gcLabel4"]
+
+# ---------------------------------------------------------------------------
+# Derived paths — do not edit below this line unless necessary
+# ---------------------------------------------------------------------------
+
+LOCATOR_DIR = os.path.join(ROOT_DIR, "Locators")
+LOC_DATA_DIR = os.path.join(LOCATOR_DIR, "Data")
+STAGING_GDB = os.path.join(LOC_DATA_DIR, "LocatorData.gdb")
+TEMP_DIR = os.path.join(os.path.expanduser("~"), "AppData", "Local", "Temp")
+
+# Names used when saving layers inside local GDBs
+SSAP_LAYER_NAME = "AddressPoints"
+RCL_LAYER_NAME = "RoadCenterlines"
 
 
-def check_hosted_layer(profile, item_id):
-    """Check for the hosted layers that are needed to build geocoders"""
-    # Note: 'prof' is included here to allow for downloads in multiple portals
+# ---------------------------------------------------------------------------
+# Helper utilities
+# ---------------------------------------------------------------------------
 
-    gis = GIS(profile=profile, verify_cert=True)  # Load saved profile
 
-    try:    # Get item based on item id
-        item = gis.content.get(item_id)     # Get item based on the item id
-        if "layers" in item:    # Print and return the item if it exists
+def _build_keyword_pattern(keywords: list[str]) -> re.Pattern:
+    """Compile a case-insensitive OR pattern from a list of keywords."""
+    return re.compile(
+        r"(" + "|".join(re.escape(k) for k in keywords) + r")",
+        flags=re.IGNORECASE,
+    )
+
+
+def _ensure_gdb(gdb_path: str) -> None:
+    """Create a file GDB at *gdb_path* if it does not already exist."""
+    if not arcpy.Exists(gdb_path):
+        folder = os.path.dirname(gdb_path)
+        name = os.path.basename(gdb_path)
+        arcpy.CreateFileGDB_management(folder, name)
+        print(f"Created geodatabase: {gdb_path}")
+
+
+# ---------------------------------------------------------------------------
+# Core functions
+# ---------------------------------------------------------------------------
+
+
+def check_hosted_layer(profile: str, item_id: str):
+    """
+    Verify that a hosted feature layer exists and is accessible.
+
+    Args:
+        profile: Name of the saved ArcGIS Online profile to authenticate with.
+        item_id: Portal item ID of the hosted feature layer.
+
+    Returns:
+        The portal Item object if found and accessible, otherwise None.
+    """
+    gis = GIS(profile=profile, verify_cert=True)
+    try:
+        item = gis.content.get(item_id)
+        if "layers" in item:
             for layer in item.layers:
-                print(f"Layer to download locally: {layer.properties.name} "
-                      f"(Item ID: {item_id})")
-                return item
-        else:
-            print(f"Error getting layer with item id: '{item_id}'")
-    except Exception as e:
-        print(f"An error occurred: {e}")
+                print(
+                    f"Layer to download locally: {layer.properties.name} "
+                    f"(Item ID: {item_id})"
+                )
+            return item
+        print(f"Error: no layers found for item ID '{item_id}'.")
+    except Exception as exc:
+        print(f"Error checking hosted layer '{item_id}': {exc}")
+    return None
 
 
-def download_files(gdb_name, layer_name, item_id):
-    """Downloads and saves a hosted feature layer using a spatial dataframe"""
+def download_files(gdb_name: str, layer_name: str, item_id: str) -> None:
+    """
+    Download a hosted feature layer from AGOL into a local file GDB.
 
-    # Set paths and evironment parameters
-    loc_data_path = os.path.join(root_dir, 'Locators', 'Data')
-    gdb_path = os.path.join(loc_data_path, gdb_name)
+    Uses a spatial DataFrame to fetch and write the layer so that the
+    spatial reference is enforced (WKID 2274).
+
+    Args:
+        gdb_name:   File name of the destination GDB (e.g. 'LocatorData.gdb').
+        layer_name: Name to give the feature class inside the GDB.
+        item_id:    AGOL item ID of the hosted feature layer to download.
+    """
+    gdb_path = os.path.join(LOC_DATA_DIR, gdb_name)
     fc_path = os.path.join(gdb_path, layer_name)
     arcpy.env.overwriteOutput = True
 
     try:
-        # Fetch layer if it exists and is accessible
-        item = check_hosted_layer(agol_profile_name, item_id)
+        item = check_hosted_layer(AGOL_PROFILE, item_id)
         if not item:
-            raise ValueError(f"Could not find item with ID {item_id}")
-        new_layer = item.layers[0]
+            raise ValueError(f"Could not find item with ID '{item_id}'.")
 
-        # Set up spatial dataframe from the hosted feature layer
-        # sdf = fetch_all_features_by_chunks(new_layer)
-        sdf = pd.DataFrame.spatial.from_layer(new_layer)
-        sdf.spatial.set_geometry('SHAPE', sr=2274)  # Set spatial reference
+        sdf = pd.DataFrame.spatial.from_layer(item.layers[0])
+        sdf.spatial.set_geometry("SHAPE", sr=2274)
 
-        # Download layer using a spatial dataframe. Create gdb if needed
-        if not arcpy.Exists(gdb_path):
-            arcpy.CreateFileGDB_management(loc_data_path, gdb_name)
-            print(f"Geodatabase at '{gdb_path}' did not exist previously"
-                  f"Creating it and procceeding with download...")
-        else:
-            print(f"Saving '{layer_name}' to '{gdb_name}'...")
-
+        _ensure_gdb(gdb_path)
+        print(f"Saving '{layer_name}' to '{gdb_name}'...")
         sdf.spatial.to_featureclass(location=fc_path)
         print(f"'{layer_name}' successfully downloaded to '{fc_path}'\n")
 
-    except Exception as e:
-        print(f"[Download Error] {e}")
+    except Exception as exc:
+        print(f"[Download Error] {exc}")
+
+
+def copy_files(
+    source_layer: str,
+    source_gdb: str,
+    dest_layer: str,
+    dest_gdb: str,
+) -> None:
+    """
+    Copy a feature class from one GDB to another (staging helper).
+
+    If the destination GDB does not exist it is created. An existing
+    destination feature class is deleted before copying.
+
+    Args:
+        source_layer: Name of the source feature class.
+        source_gdb:   Full path to the source file GDB.
+        dest_layer:   Name to give the copied feature class.
+        dest_gdb:     Full path to the destination file GDB.
+    """
+    if not arcpy.Exists(source_gdb):
+        print(
+            f"'{source_gdb}' does not exist. "
+            "Source data must exist in order to proceed."
+        )
         return
 
-
-def copy_files(source_layer, source_gdb, dest_layer, dest_gdb):
-    """Copy files from existing directory to temp 'staging' folder"""
-
-    # Set up layers for handling layer on
-    dest_gdb_name = os.path.basename(dest_gdb)
-    dest_gdb_path = os.path.dirname(dest_gdb)
     source_fc = os.path.join(source_gdb, source_layer)
     dest_fc = os.path.join(dest_gdb, dest_layer)
 
-    if not arcpy.Exists(source_gdb):
-        print(f"'{source_gdb}' does not exist. "
-              f"Source data must exist in order to proceed.")
-        return
     try:
-        if not arcpy.Exists(dest_gdb):
-            print(f"'{dest_gdb}' does not exist. Creating it...")
-            arcpy.CreateFileGDB_management(out_folder_path=dest_gdb_path, 
-                                           out_name=dest_gdb_name)
+        _ensure_gdb(dest_gdb)
+
         if arcpy.Exists(dest_fc):
             arcpy.management.Delete(dest_fc)
+
         arcpy.management.Copy(in_data=source_fc, out_data=dest_fc)
-        print(f"{source_fc} successfully copied to {dest_gdb}")
-    except Exception as e:
-        print(f"An error occurred while attempting to copy "
-              f"{source_fc} to {dest_gdb}: {e}")
+        print(f"Copied '{source_fc}' → '{dest_gdb}'")
+
+    except Exception as exc:
+        print(
+            f"Error copying '{source_fc}' to '{dest_gdb}': {exc}"
+        )
 
 
-def get_local_locator(dpath, locname):
-    """Find and fetch local locator files (.loc and .loz)"""
-    # Append extensions if not already present
-    loc = locname if locname.endswith('.loc') else f"{locname}.loc"
-    loz = locname if locname.endswith('.loz') else f"{locname}.loz"
+def get_local_locator(search_dir: str, locname: str) -> tuple[str | None, str | None]:
+    """
+    Search *search_dir* recursively for a locator's .loc and .loz files.
 
-    # Walk through the directory and search for both files
-    loc_full_path, loz_full_path = None, None
-    for root, _, files in os.walk(dpath):
-        if loc in files:
-            loc_full_path = os.path.join(root, loc)
-        if loz in files:
-            loz_full_path = os.path.join(root, loz)
-        if loc_full_path and loz_full_path:
-            break  # Exit early if both files are found
-    return loc_full_path, loz_full_path # return both paths
+    Args:
+        search_dir: Root directory to search.
+        locname:    Locator name with or without file extension.
+
+    Returns:
+        A (loc_path, loz_path) tuple. Either value is None if not found.
+    """
+    base = os.path.splitext(locname)[0]  # strip extension if present
+    loc_target, loz_target = f"{base}.loc", f"{base}.loz"
+    loc_path, loz_path = None, None
+
+    for root, _, files in os.walk(search_dir):
+        if loc_target in files:
+            loc_path = os.path.join(root, loc_target)
+        if loz_target in files:
+            loz_path = os.path.join(root, loz_target)
+        if loc_path and loz_path:
+            break  # found both — no need to keep walking
+
+    return loc_path, loz_path
 
 
-def create_individual_loc(layer, locname, version):
-    """Create or rebuild a local locator."""
+def _resolve_field_mapping(layer: str) -> tuple[list[str] | None, str | None]:
+    """
+    Infer the correct field mapping and locator role from a layer name.
 
-    # Set local locator location and data.
-    local_gdb_name = "LocatorData.gdb"
-    loc_data = os.path.join(root_dir, "Locators\\Data", local_gdb_name, layer)
-    loc_dir = os.path.join(root_dir, "Locators")
-    loc, _ = get_local_locator(dpath=loc_dir, locname=locname)
+    Matching is done by scanning the layer name against keyword lists
+    defined at module level (SSAP_KEYWORDS, RCL_KEYWORDS, POI_KEYWORDS).
 
-    # Fetch field mapping and their respective roles
-    # Then set up the primary reference table according to the role
-    ssap_re_pattern = r'(' + '|'.join(ssap_re_values) + r')'
-    rcl_re_pattern = r'(' + '|'.join(rcl_re_values) + r')'
-    poi_re_pattern = r'(' + '|'.join(poi_re_values) + r')'
+    Args:
+        layer: Name of the source feature class.
 
-    # Use RegEx to automatically match the incoming layer name
-    if re.search(pattern=ssap_re_pattern, string=layer, flags=re.IGNORECASE):
-        field_mapping = ssap_field_mapping
-        field_mapping_role = 'PointAddress'
-    elif re.search(pattern=rcl_re_pattern, string=layer, flags=re.IGNORECASE):
-        field_mapping = rcl_field_mapping
-        field_mapping_role = 'StreetAddress'
-    elif re.search(pattern=poi_re_pattern, string=layer, flags=re.IGNORECASE):
-        field_mapping = poi_field_mapping
-        field_mapping_role = 'POI'
-    else:
-        print(f"Could not match '{layer}' to any of these recognized "
-              f"regex keywords:\n {ssap_re_pattern}, {rcl_re_pattern}.\n"
-              f"Add appropriate values to the '<layer name>_field_mapping' "
-              f"dict that's set at the beginning of the script")
+    Returns:
+        A (field_mapping, role) tuple, or (None, None) if no match found.
+    """
+    checks = [
+        (SSAP_KEYWORDS, SSAP_FIELD_MAPPING, "PointAddress"),
+        (RCL_KEYWORDS,  RCL_FIELD_MAPPING,  "StreetAddress"),
+        (POI_KEYWORDS,  POI_FIELD_MAPPING,   "POI"),
+    ]
+    for keywords, mapping, role in checks:
+        if _build_keyword_pattern(keywords).search(layer):
+            return mapping, role
+    return None, None
+
+
+def create_individual_loc(layer: str, locname: str, version: str) -> None:
+    """
+    Create a new individual locator or rebuild it if it already exists.
+
+    The locator role and field mapping are inferred automatically from
+    *layer* using keyword matching (see module-level keyword lists).
+
+    Args:
+        layer:   Name of the source feature class inside the staging GDB.
+        locname: Desired locator name (without extension).
+        version: ArcGIS locator version string (e.g. 'CURRENT_VERSION').
+    """
+    loc_data = os.path.join(STAGING_GDB, layer)
+    loc_path, _ = get_local_locator(LOCATOR_DIR, locname)
+
+    field_mapping, role = _resolve_field_mapping(layer)
+    if field_mapping is None:
+        all_patterns = ", ".join(
+            str(_build_keyword_pattern(kw).pattern)
+            for kw in [SSAP_KEYWORDS, RCL_KEYWORDS, POI_KEYWORDS]
+        )
+        print(
+            f"Could not match '{layer}' to any recognised role.\n"
+            f"Recognised patterns: {all_patterns}\n"
+            "Add appropriate values to the keyword lists at the top of the script."
+        )
         return
 
-    # Format ref data. Needs to be in this specific format for arcpy
-    primary_ref_data = f"{loc_data} {field_mapping_role}"
+    primary_ref_data = f"{loc_data} {role}"
 
-    # Check for None types
-    if field_mapping is None or primary_ref_data is None:
-        print(f"Problem fetching parameters for '{layer}' when creating "
-              f"'{locname}'. The returned values are as follows... \n"
-              f"Locator source data:\n {field_mapping}.\n"
-              f"Field mapping:\n {primary_ref_data}\n")
-        print("Exiting tool...")
-        return
-
-    # Create a new locator if it doesn't already exist
     try:
-        if loc is None:
-            loc = os.path.join(loc_dir, f"{locname}.loc")
-            print("Locator does not exist currently. "
-                  f"Using default location of '{loc_dir}' "
-                  f"for new '{locname}' locator")
+        if loc_path is None:
+            # First run — create the locator from scratch
+            loc_path = os.path.join(LOCATOR_DIR, f"{locname}.loc")
+            print(
+                f"Locator '{locname}' not found. "
+                f"Creating at '{loc_path}'..."
+            )
             arcpy.geocoding.CreateLocator(
                 country_code="USA",
                 primary_reference_data=primary_ref_data,
                 field_mapping=field_mapping,
-                out_locator=loc,
+                out_locator=loc_path,
                 language_code="ENG",
                 precision_type="GLOBAL_HIGH",
-                version_compatibility=version)
-            print(f"\n{loc} created successfully.")
-        # Else assume that the locator already exists
+                version_compatibility=version,
+            )
+            print(f"Created: {loc_path}")
         else:
-            # And attempt to rebuild it
+            # Subsequent runs — rebuild the existing locator
+            print(f"Rebuilding '{locname}'...")
             try:
-                arcpy.geocoding.RebuildAddressLocator(loc)
-                print(f"{loc} rebuilt successfully.")
+                arcpy.geocoding.RebuildAddressLocator(loc_path)
+                print(f"Rebuilt: {loc_path}")
             except Exception as exc:
-                print(f"Could not rebuild locator named '{locname}'. "
-                      f"A lock may cause this. Close all applications"
-                      f"like ArcGIS Pro and try again. Error message:{exc}")
+                print(
+                    f"Could not rebuild '{locname}'. "
+                    "A lock may be preventing access — close ArcGIS Pro and retry.\n"
+                    f"Error: {exc}"
+                )
     except arcpy.ExecuteError:
         print(f"ArcPy error: {arcpy.GetMessages(2)}")
 
 
-def create_composite_loc(name, input_locs):
-    """Create composite address locator from a list of individual locators"""
+def create_composite_loc(name: str, input_locs: list[str]) -> None:
+    """
+    Assemble a composite address locator from a list of individual locators.
 
-    # Make sure that the input locators exist before proceeding
+    Skips creation silently if the composite already exists. Raises
+    ValueError if fewer than two input locators are provided.
+
+    Args:
+        name:       Output composite locator name (without extension).
+        input_locs: Ordered list of full paths to individual .loc files.
+    """
+    if len(input_locs) < 2:
+        raise ValueError(
+            f"At least 2 locators required for a composite; "
+            f"{len(input_locs)} provided."
+        )
+
+    composite_path = os.path.join(LOCATOR_DIR, f"{name}.loc")
+    if os.path.exists(composite_path):
+        print(f"Composite locator already exists — skipping: {composite_path}")
+        return
+
+    # Verify all inputs exist before proceeding
     for loc in input_locs:
         if not arcpy.Exists(loc):
-            raise FileNotFoundError(f"Missing locator: {loc}")
+            raise FileNotFoundError(f"Missing input locator: {loc}")
 
-    # Format list of locators properly
-    in_address_locators = []
-    for loc in input_locs:  # ref_name has a character limit of 14
-        ref_name = os.path.splitext(os.path.basename(loc))[0][:14]  
-        in_address_locators.append(f"{loc} {ref_name}")
+    # Build the in_address_locators string (ref name capped at 14 chars)
+    in_locators_str = ";".join(
+        f"{loc} {os.path.splitext(os.path.basename(loc))[0][:14]}"
+        for loc in input_locs
+    )
 
-    # Define the field mapping. Make this an argument if needed
-    address_field_mapping = [
-        ("Address", 99, 100),
-        ("Address2", 99, 100),
-        ("Address3", 99, 100),
-        ("Neighborhood", 49, 50),
-        ("City", 49, 50),
-        ("Subregion", 49, 25),  # Alias of "County"
-        ("Region", 49, 25), # Alias of "State"
-        ("Postal", 19, 5),
-        ("PostalExt", 19, 4),
-        ("CountryCode", 99, 5)]
+    # Build field mapping for the composite
+    address_fields = [
+        ("Address",      99, 100),
+        ("Address2",     99, 100),
+        ("Address3",     99, 100),
+        ("Neighborhood", 49,  50),
+        ("City",         49,  50),
+        ("Subregion",    49,  25),   # displayed as "County"
+        ("Region",       49,  25),   # displayed as "State"
+        ("Postal",       19,   5),
+        ("PostalExt",    19,   4),
+        ("CountryCode",  99,   5),
+    ]
 
-    # Set up the final field mapping
-    field_map_parts = []
-    for field_name, field_len, field_display_len in address_field_mapping:
+    field_parts = []
+    for field_name, field_len, display_len in address_fields:
         alias = "County" if field_name == "Subregion" else field_name
-        header = (f'{field_name} "{alias}" true true false '
-                  f'{field_display_len} Text 0 0,First,#')
+        header = (
+            f'{field_name} "{alias}" true true false '
+            f"{display_len} Text 0 0,First,#"
+        )
+        sources = ",".join(
+            f"{loc},{field_name},0,{field_len}" for loc in input_locs
+        )
+        field_parts.append(f"{header},{sources};")
 
-        # Append all locators for this field in one line
-        field_sources = ','.join(f"{locator},{field_name},0,{field_len}" 
-                                 for locator in input_locs)
-        field_map_parts.append(f"{header},{field_sources};")
-    field_mapping = ''.join(field_map_parts).rstrip(';')
+    field_mapping = "".join(field_parts).rstrip(";")
 
-    # Create the composite if it does not already exist. Skip otherwise
-    composite_loc_path = os.path.join(root_dir, "Locators", f"{name}.loc")
-    if os.path.exists(composite_loc_path):
-        print(f"{composite_loc_path} already exists. Skipping...")
-        return
-    if len(input_locs) < 2:
-        print(f"At least two locators are required to create a composite "
-              f"locator. Yet {len(input_locs)} were provided.")
-        raise ValueError("At least two locators are required to create "
-                         "a composite locator.")
-    else:
-        try:
-            in_address_locators_str = ';'.join(in_address_locators).strip(';')
-            print(in_address_locators_str)
-            arcpy.geocoding.CreateCompositeAddressLocator(
-                in_address_locators=in_address_locators_str,
-                in_field_map=field_mapping,
-                out_composite_address_locator=composite_loc_path)
-            print(f"Successfully created {composite_loc_path}")
-        except Exception as exc:
-            arcpy.AddError(f"An unexpected error occurred: {exc}")
+    try:
+        print(in_locators_str)
+        arcpy.geocoding.CreateCompositeAddressLocator(
+            in_address_locators=in_locators_str,
+            in_field_map=field_mapping,
+            out_composite_address_locator=composite_path,
+        )
+        print(f"Composite locator created: {composite_path}")
+    except Exception as exc:
+        arcpy.AddError(f"Unexpected error creating composite locator: {exc}")
 
 
-def publish_locator(profile, locname, locdata, desc, batchsize, 
-                    sharing, hosted_folder):
-    """Publish individual or composite locators."""
+def publish_locator(
+    profile: str,
+    locname: str,
+    locdata: str,
+    desc: str,
+    batchsize: int,
+    sharing: str,
+    hosted_folder: str,
+) -> None:
+    """
+    Stage, upload, and share an address locator to the enterprise portal.
 
-    # Define paths and connect to portal
-    sddraft_path = os.path.join(downloads_dir, locname + ".sddraft")
-    sd_path = os.path.join(downloads_dir, locname + ".sd")
+    Steps performed:
+        1. Create a geocode service definition draft (.sddraft).
+        2. Stage the draft into a service definition (.sd).
+        3. Sign arcpy into the portal using the saved profile.
+        4. Upload the .sd file to the server.
+        5. Share the published item at the requested sharing level.
+        6. Clean up temporary .sddraft and .sd files.
+
+    Args:
+        profile:       Saved portal profile name for authentication.
+        locname:       Name to publish the service under.
+        locdata:       Full path to the local .loc file to publish.
+        desc:          Service summary description.
+        batchsize:     Maximum and suggested batch geocoding size.
+        sharing:       Sharing level (e.g. 'ORG', 'PUBLIC', 'PRIVATE').
+        hosted_folder: Portal folder to move the item into after publishing.
+    """
+    sddraft_path = os.path.join(TEMP_DIR, f"{locname}.sddraft")
+    sd_path = os.path.join(TEMP_DIR, f"{locname}.sd")
     gis = GIS(profile=profile, verify_cert=True)
 
-    try:    # Attempt to publish locator
-        # Step 1: Create a definition draft
+    try:
+        # Step 1 — create service definition draft
         arcpy.CreateGeocodeSDDraft(
-            loc_path=locdata, 
-            out_sddraft=sddraft_path, 
-            service_name=locname, 
-            server_type='ARCGIS_SERVER',
+            loc_path=locdata,
+            out_sddraft=sddraft_path,
+            service_name=locname,
+            server_type="ARCGIS_SERVER",
             copy_data_to_server=True,
-            folder_name=hosted_folder, 
-            summary=desc, 
+            folder_name=hosted_folder,
+            summary=desc,
             max_result_size=5,
-            max_batch_size=batchsize, 
-            suggested_batch_size=batchsize, 
-            overwrite_existing_service=True)
+            max_batch_size=batchsize,
+            suggested_batch_size=batchsize,
+            overwrite_existing_service=True,
+        )
 
-        # Step 2: Stage and upload the service definition
-        arcpy.server.StageService(sddraft_path, sd_path)
-        server_url = enterprise_url + '/server'
-        arcpy.UploadServiceDefinition_server(in_sd_file=sd_path, 
-                                             in_server=server_url)
-    except Exception as exc:
-        arcpy.AddError(f"An error occurred while trying to upload "
-                       f"service definition. {exc}")
-        return None
-
-    finally:    # Step 3: Clean up temporary files
-        if os.path.exists(sddraft_path):
-            os.remove(sddraft_path)
+        # Step 2 — remove stale .sd file if present, then stage
         if os.path.exists(sd_path):
-            os.remove(sd_path)
+            try:
+                os.remove(sd_path)
+                print(f"Removed existing service definition: {sd_path}")
+            except PermissionError:
+                print(f"Warning: Could not delete '{sd_path}' — it may be in use.")
+                raise
 
-    try:    # Step 4: Share the item
-        search_result = gis.content.search(f"title:{locname}", 
-                                           item_type='Geocode Service', 
-                                           max_items=2)
-        if not search_result:
-            raise ValueError(f"Locator '{locname}' not found. Please check "
-                             f"the connection and permissions.")
-        elif len(search_result) > 1:
-            raise ValueError(f"Multiple services with the name "
-                             f"'{locname}' found. Ensure unique naming.")
-        item = search_result[0]
+        arcpy.server.StageService(sddraft_path, sd_path)
 
-        # Step 5: Move item to folder and set sharing
-        item.move(hosted_folder)
+        # Step 3 — authenticate arcpy against the portal
+        # print(f"Signing arcpy into portal with profile '{profile}'...")
+        arcpy.SignInToPortal(
+            portal_url=f"{ENTERPRISE_URL}/portal",
+            username="",  # empty string uses the saved profile credentials
+            password="",
+        )
+
+        # Step 4 — upload the staged service definition
+        arcpy.UploadServiceDefinition_server(
+            in_sd_file=sd_path,
+            in_server=f"{ENTERPRISE_URL}/server",
+        )
+        print(f"Service definition uploaded successfully for '{locname}'.")
+
+    except Exception as exc:
+        arcpy.AddError(f"Error uploading service definition for '{locname}': {exc}")
+        return
+
+    finally:
+        # Step 6 — clean up temporary files regardless of outcome
+        time.sleep(1)
+        for tmp in (sddraft_path, sd_path):
+            if os.path.exists(tmp):
+                try:
+                    os.remove(tmp)
+                except PermissionError:
+                    print(f"Warning: Could not delete temp file '{tmp}'.")
+
+    # Step 5 — find the published item and apply sharing / folder settings
+    try:
+        # print("Waiting for service to appear in portal...")
+        item = None
+        max_attempts = 5
+
+        for attempt in range(1, max_attempts + 1):
+            results = gis.content.search(
+                f"title:{locname}", item_type="Geocode Service", max_items=10
+            )
+            if results:
+                item = results[0]
+                # print(f"Service found after {attempt} attempt(s).")
+                if len(results) > 1:
+                    print(
+                        f"Warning: {len(results)} services named '{locname}' found; "
+                        "using the first match."
+                    )
+                break
+            wait = min(5, attempt)
+            print(
+                f"Service not yet visible. Retrying in {wait}s "
+                f"(attempt {attempt}/{max_attempts})..."
+            )
+            time.sleep(wait)
+
+        if item is None:
+            print(
+                f"Warning: '{locname}' not found after {max_attempts} attempts. "
+                "Manual configuration may be required."
+            )
+            return
+
+        # Move to target folder
+        if hosted_folder and hosted_folder != "root":
+            try:
+                # Try to create the folder (fails silently if it already exists)
+                try:
+                    gis.content.folders.create(hosted_folder)
+                    print(f"Created new folder: '{hosted_folder}'")
+                except Exception:
+                    pass  # Folder likely already exists
+                
+                # Move item to the folder (pass folder name as string)
+                item.move(hosted_folder)
+                print(f"Item moved to folder '{hosted_folder}'.")
+                
+            except Exception as folder_exc:
+                print(f"Warning: Could not move item to folder: {folder_exc}")
+
         item.sharing.sharing_level = sharing
         print(f"Locator '{locname}' published and shared successfully.")
+
     except Exception as exc:
-        print(f"An error occurred in sharing: {exc}")
-        return None
+        print(f"Error during sharing for '{locname}': {exc}")
 
 
-#~~~~~~ Step 1: Download/copy layers that are needed for the locators ~~~~~~#
-print("Step 1: Downloading/copying layers that are needed for the locators..")
-start_time = time.time()  # Start timing
-download_files(
-    gdb_name = "LocatorData.gdb", layer_name = ssap_name,
-    item_id = 'ab59956e886f403e8f427c2d675af4c3'
+# ---------------------------------------------------------------------------
+# Execution
+# ---------------------------------------------------------------------------
+
+if __name__ == "__main__":
+    SOURCE_GDB = r"C:\TCSTransport\Upload\TCSTransport.gdb"
+
+    # ------------------------------------------------------------------
+    # Step 1: Stage source data
+    # ------------------------------------------------------------------
+    print("Step 1: Staging source layers for locator builds...")
+    t0 = time.time()
+
+    # copy_files(
+    #     source_layer="ROAD",
+    #     source_gdb=SOURCE_GDB,
+    #     dest_layer=RCL_LAYER_NAME,
+    #     dest_gdb=STAGING_GDB,
+    # )
+    # copy_files(
+    #     source_layer="ADDRESS",
+    #     source_gdb=SOURCE_GDB,
+    #     dest_layer=SSAP_LAYER_NAME,
+    #     dest_gdb=STAGING_GDB,
+    # )
+    # download_files(
+    #     gdb_name="LocatorData.gdb",
+    #     layer_name="DistanceMarkers",
+    #     item_id="3b8ff43116c04ddab019af4c40e87d92",
+    # )
+
+    print(f"Step 1 complete. Elapsed: {(time.time() - t0) / 60:.2f} min\n")
+
+    # ------------------------------------------------------------------
+    # Step 2: Create/rebuild locators and publish
+    # ------------------------------------------------------------------
+    print("Step 2: Creating/rebuilding and publishing locators...")
+    t0 = time.time()
+
+    # --- General composite (point + street) ---
+    # create_individual_loc(
+    #     layer=SSAP_LAYER_NAME, locname="PtAddress_General", version="CURRENT_VERSION"
+    # )
+    # create_individual_loc(
+    #     layer=RCL_LAYER_NAME, locname="StAddress_General", version="CURRENT_VERSION"
+    # )
+    # create_composite_loc(
+    #     name="Composite_General",
+    #     input_locs=[
+    #         os.path.join(LOCATOR_DIR, "PtAddress_General.loc"),
+    #         os.path.join(LOCATOR_DIR, "StAddress_General.loc"),
+    #     ],
+    # )
+    # publish_locator(
+    #     profile=PORTAL_PROFILE,
+    #     locname="Composite_General",
+    #     locdata=os.path.join(LOCATOR_DIR, "Composite_General.loc"),
+    #     desc=(
+    #         "Composite of point and street address locators. "
+    #         "Intended for use by call-plotting applications."
+    #     ),
+    #     batchsize=1000,
+    #     sharing="ORG",
+    #     hosted_folder="Locators",
+    # )
+
+    # --- Standalone batch locators ---
+    create_individual_loc(
+        layer=RCL_LAYER_NAME,
+        locname="StreetAddress_Standalone",
+        version="CURRENT_VERSION",
     )
-download_files(
-    gdb_name = "LocatorData.gdb", layer_name = rcl_name,
-    item_id = '075860be1be94e8785afd6da1b75944e'
+    create_individual_loc(
+        layer=SSAP_LAYER_NAME,
+        locname="PointAddress_Standalone",
+        version="CURRENT_VERSION",
     )
-copy_files(
-    source_layer = r'MapData\DistanceMarkers',
-    source_gdb = 'E:\\Data\\Production.gdb',
-    dest_layer = 'DistanceMarkers',
-    dest_gdb = os.path.join(root_dir, "Locators", "Data", "LocatorData.gdb"),
+    publish_locator(
+        profile=PORTAL_PROFILE,
+        locname="StreetAddress_Standalone",
+        locdata=os.path.join(LOCATOR_DIR, "StreetAddress_Standalone.loc"),
+        desc="Streets-only locator for use in batch geocoding.",
+        batchsize=5000,
+        sharing="ORG",
+        hosted_folder="Locators",
     )
-end_time = time.time()  # End timing
-print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes.\n")
-
-
-#~~~~~~~~~~~~ Step 2: Search for and find all relevant locators ~~~~~~~~~~~~#
-print("Step 2: Creating/rebuilding locators...")
-start_time = time.time()  # Start timing
-
-# Create, rebuild, and/or publish locators as needed
-create_individual_loc(layer='AddressPoints', 
-                      locname='PtAddress_General', 
-                      version="CURRENT_VERSION")
-create_individual_loc(layer='RoadCenterlines', 
-                      locname='StAddress_General', 
-                      version="CURRENT_VERSION")
-create_composite_loc(
-    name='Composite_General', 
-    input_locs=[
-        os.path.join(locator_path, "PtAddress_General.loc"),
-        os.path.join(locator_path, "StAddress_General.loc")]
+    publish_locator(
+        profile=PORTAL_PROFILE,
+        locname="PointAddress_Standalone",
+        locdata=os.path.join(LOCATOR_DIR, "PointAddress_Standalone.loc"),
+        desc="Address-only locator for use in batch geocoding.",
+        batchsize=5000,
+        sharing="ORG",
+        hosted_folder="Locators",
     )
-publish_locator(profile=portal_profile_name, locname='Composite_General',
-                locdata=os.path.join(locator_path, 'Composite_General.loc'),
-                desc='Composite of point and street address locators. '
-                'Intended to be used by call plotting applications',
-                batchsize=1000, sharing='ORG',
-                hosted_folder='Locators')
 
-# Standalone batch locators
-create_individual_loc(layer='RoadCenterlines', 
-                      locname='StreetAddress_Standalone', 
-                      version="CURRENT_VERSION")
-create_individual_loc(layer='AddressPoints', 
-                      locname='PointAddress_Standalone', 
-                      version="CURRENT_VERSION")
-publish_locator(profile=portal_profile_name, 
-                locname='StreetAddress_Standalone',
-                locdata=os.path.join(locator_path, 
-                                     'StreetAddress_Standalone.loc'),
-                desc='Streets-only locator for use in batch geocoding',
-                batchsize=5000, sharing='ORG', hosted_folder='Locators')
-publish_locator(profile=portal_profile_name, 
-                locname='PointAddress_Standalone',
-                locdata=os.path.join(locator_path, 
-                                     'PointAddress_Standalone.loc'),
-                desc='Address-only locator for use in batch geocoding',
-                batchsize=5000, sharing='ORG', hosted_folder='Locators')
+    # --- Distance marker POI locators ---
+    # Six individual POI locators (one per marker variant) are combined into
+    # a single composite to support different name/type search combinations.
+    dist_marker_locs = [
+        os.path.join(LOCATOR_DIR, f"POI_DistMrks{i}.loc") for i in range(1, 7)
+    ]
+    for i, loc_path in enumerate(dist_marker_locs, start=1):
+        create_individual_loc(
+            layer="DistanceMarkers",
+            locname=f"POI_DistMrks{i}",
+            version="CURRENT_VERSION",
+        )
+    create_composite_loc(name="Composite_Distmarkers", input_locs=dist_marker_locs)
+    
+    publish_locator(
+        profile=PORTAL_PROFILE,
+        locname="POI_DistanceMarkers",
+        locdata=os.path.join(LOCATOR_DIR, "composite_distmarkers.loc"),
+        desc=(
+            "Includes different combinations of distance marker "
+            "names and types for searching purposes."
+        ),
+        batchsize=10000,
+        sharing="ORG",
+        hosted_folder="Locators",
+    )
 
-'''~~~~POI locators~~~~'''
-create_individual_loc(layer='DistanceMarkers', 
-                      locname='POI_DistMrks1', 
-                      version="CURRENT_VERSION")
-create_individual_loc(layer='DistanceMarkers', 
-                      locname='POI_DistMrks2', 
-                      version="CURRENT_VERSION")
-create_individual_loc(layer='DistanceMarkers', 
-                      locname='POI_DistMrks3', 
-                      version="CURRENT_VERSION")
-create_individual_loc(layer='DistanceMarkers', 
-                      locname='POI_DistMrks4', 
-                      version="CURRENT_VERSION")
-create_individual_loc(layer='DistanceMarkers', 
-                      locname='POI_DistMrks5', 
-                      version="CURRENT_VERSION")
-create_individual_loc(layer='DistanceMarkers', 
-                      locname='POI_DistMrks6', 
-                      version="CURRENT_VERSION")
-create_composite_loc(name='Composite_Distmarkers',
-                     input_locs=[
-                         os.path.join(locator_path, "POI_DistMrks1.loc"),
-                         os.path.join(locator_path, "POI_DistMrks2.loc"),
-                         os.path.join(locator_path, "POI_DistMrks3.loc"),
-                         os.path.join(locator_path, "POI_DistMrks4.loc"),
-                         os.path.join(locator_path, "POI_DistMrks5.loc"),
-                         os.path.join(locator_path, "POI_DistMrks6.loc"),]
-                     )
-publish_locator(profile=portal_profile_name, 
-                locname='POI_DistanceMarkers',
-                locdata=locator_path + r'\composite_distmarkers.loc',
-                desc='Includes different combinations of distance marker '
-                'names and types for searching purposes',
-                batchsize=10000, sharing='ORG', hosted_folder='Locators')
-
-end_time = time.time()  # End timing
-print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes.\n")
+    print(f"Step 2 complete. Elapsed: {(time.time() - t0) / 60:.2f} min\n")
