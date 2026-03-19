@@ -34,6 +34,7 @@ ENTERPRISE_URL = "https://arcgis.shelbycounty911.org"
 RCL_KEYWORDS = ["rcl", "road", "centerline"]
 SSAP_KEYWORDS = ["ssap", "address", "structure"]
 POI_KEYWORDS = ["poi", "point_of_interest", "marker", "mrk"]
+MLGW_KEYWORDS = ["mlgw", "utility", "unit"]
 
 # ---------------------------------------------------------------------------
 # Field mappings
@@ -81,6 +82,26 @@ RCL_FIELD_MAPPING = [
 ]
 
 POI_FIELD_MAPPING = ["POI.PLACE_NAME DistanceMarkers.gcLabel4"]
+
+MLGW_FIELD_MAPPING = [
+    "PointAddress.FEATURE_ID MLGW_Units.OBJECTID",
+    "PointAddress.HOUSE_NUMBER MLGW_Units.stnum",
+    "PointAddress.STREET_PREFIX_DIR MLGW_Units.predir",
+    "PointAddress.STREET_PREFIX_TYPE MLGW_Units.pretype",
+    "PointAddress.STREET_NAME MLGW_Units.name",
+    "PointAddress.STREET_SUFFIX_TYPE MLGW_Units.type",
+    "PointAddress.STREET_SUFFIX_DIR MLGW_Units.sufdir",
+    "PointAddress.FULL_STREET_NAME MLGW_Units.address",
+    "PointAddress.SUB_ADDRESS_UNIT MLGW_Units.unit_num",
+    "PointAddress.SUB_ADDRESS_UNIT_TYPE MLGW_Units.unit_type",
+    "PointAddress.SUB_ADDRESS_LEVEL MLGW_Units.floor",
+    "PointAddress.SUB_ADDRESS_BUILDING_UNIT MLGW_Units.building",
+    "PointAddress.CITY MLGW_Units.city",
+    "PointAddress.SUBREGION MLGW_Units.county",
+    "PointAddress.REGION_ABBR MLGW_Units.state",
+    "PointAddress.POSTAL MLGW_Units.zip",
+    "PointAddress.POSTAL_EXT MLGW_Units.zip4",
+]
 
 # ---------------------------------------------------------------------------
 # Derived paths — do not edit below this line unless necessary
@@ -150,7 +171,7 @@ def check_hosted_layer(profile: str, item_id: str):
     return None
 
 
-def download_files(gdb_name: str, layer_name: str, item_id: str) -> None:
+def download_files(gdb_name: str, layer_name: str, item_id: str, prof: str) -> None:
     """
     Download a hosted feature layer from AGOL into a local file GDB.
 
@@ -167,7 +188,7 @@ def download_files(gdb_name: str, layer_name: str, item_id: str) -> None:
     arcpy.env.overwriteOutput = True
 
     try:
-        item = check_hosted_layer(AGOL_PROFILE, item_id)
+        item = check_hosted_layer(prof, item_id)
         if not item:
             raise ValueError(f"Could not find item with ID '{item_id}'.")
 
@@ -269,6 +290,7 @@ def _resolve_field_mapping(layer: str) -> tuple[list[str] | None, str | None]:
         (SSAP_KEYWORDS, SSAP_FIELD_MAPPING, "PointAddress"),
         (RCL_KEYWORDS,  RCL_FIELD_MAPPING,  "StreetAddress"),
         (POI_KEYWORDS,  POI_FIELD_MAPPING,   "POI"),
+        (MLGW_KEYWORDS, MLGW_FIELD_MAPPING, "PointAddress"),
     ]
     for keywords, mapping, role in checks:
         if _build_keyword_pattern(keywords).search(layer):
@@ -588,17 +610,25 @@ if __name__ == "__main__":
     #     gdb_name="LocatorData.gdb",
     #     layer_name="DistanceMarkers",
     #     item_id="3b8ff43116c04ddab019af4c40e87d92",
+    #     prof=AGOL_PROFILE,
+    # )
+    # download_files(
+    #     gdb_name="LocatorData.gdb",
+    #     layer_name="MLGW_Units",
+    #     item_id="3e9f41105b8f44949e58a7d2224e0143",
+    #     prof=PORTAL_PROFILE,
     # )
 
-    print(f"Step 1 complete. Elapsed: {(time.time() - t0) / 60:.2f} min\n")
 
-    # ------------------------------------------------------------------
-    # Step 2: Create/rebuild locators and publish
-    # ------------------------------------------------------------------
-    print("Step 2: Creating/rebuilding and publishing locators...")
-    t0 = time.time()
+    # print(f"Step 1 complete. Elapsed: {(time.time() - t0) / 60:.2f} min\n")
 
-    # --- General composite (point + street) ---
+    # # ------------------------------------------------------------------
+    # # Step 2: Create/rebuild locators and publish
+    # # ------------------------------------------------------------------
+    # print("Step 2: Creating/rebuilding and publishing locators...")
+    # t0 = time.time()
+
+    # # --- General composite (point + street) ---
     # create_individual_loc(
     #     layer=SSAP_LAYER_NAME, locname="PtAddress_General", version="CURRENT_VERSION"
     # )
@@ -625,59 +655,84 @@ if __name__ == "__main__":
     #     hosted_folder="Locators",
     # )
 
-    # --- Standalone batch locators ---
+    # # --- Standalone batch locators ---
+    # create_individual_loc(
+    #     layer=RCL_LAYER_NAME,
+    #     locname="StreetAddress_Standalone",
+    #     version="CURRENT_VERSION",
+    # )
+    # create_individual_loc(
+    #     layer=SSAP_LAYER_NAME,
+    #     locname="PointAddress_Standalone",
+    #     version="CURRENT_VERSION",
+    # )
+    # publish_locator(
+    #     profile=PORTAL_PROFILE,
+    #     locname="StreetAddress_Standalone",
+    #     locdata=os.path.join(LOCATOR_DIR, "StreetAddress_Standalone.loc"),
+    #     desc="Streets-only locator for use in batch geocoding.",
+    #     batchsize=5000,
+    #     sharing="ORG",
+    #     hosted_folder="Locators",
+    # )
+    # publish_locator(
+    #     profile=PORTAL_PROFILE,
+    #     locname="PointAddress_Standalone",
+    #     locdata=os.path.join(LOCATOR_DIR, "PointAddress_Standalone.loc"),
+    #     desc="Address-only locator for use in batch geocoding.",
+    #     batchsize=5000,
+    #     sharing="ORG",
+    #     hosted_folder="Locators",
+    # )
+
+    # # --- Distance marker and other POI locators ---
+    # dist_marker_locs = [
+    #     os.path.join(LOCATOR_DIR, f"POI_DistMrks{i}.loc") for i in range(1, 7)
+    # ]
+    # for i, loc_path in enumerate(dist_marker_locs, start=1):
+    #     create_individual_loc(
+    #         layer="DistanceMarkers",
+    #         locname=f"POI_DistMrks{i}",
+    #         version="CURRENT_VERSION",
+    #     )
+
+    # create_composite_loc(
+    #     name="Composite_Distmarkers", 
+    #     input_locs=dist_marker_locs
+    #     )
+    
+    # publish_locator(
+    #     profile=PORTAL_PROFILE,
+    #     locname="POI_DistanceMarkers",
+    #     locdata=os.path.join(LOCATOR_DIR, "composite_distmarkers.loc"),
+    #     desc=(
+    #         "Includes different combinations of distance marker "
+    #         "names and types for searching purposes."
+    #     ),
+    #     batchsize=10000,
+    #     sharing="ORG",
+    #     hosted_folder="Locators",
+    # )
+
+    # --- MLGW Units locator ---
+
     create_individual_loc(
-        layer=RCL_LAYER_NAME,
-        locname="StreetAddress_Standalone",
+        layer="MLGW_Units",
+        locname="PointAddress_MLGW_Units",
         version="CURRENT_VERSION",
-    )
-    create_individual_loc(
-        layer=SSAP_LAYER_NAME,
-        locname="PointAddress_Standalone",
-        version="CURRENT_VERSION",
-    )
-    publish_locator(
-        profile=PORTAL_PROFILE,
-        locname="StreetAddress_Standalone",
-        locdata=os.path.join(LOCATOR_DIR, "StreetAddress_Standalone.loc"),
-        desc="Streets-only locator for use in batch geocoding.",
-        batchsize=5000,
-        sharing="ORG",
-        hosted_folder="Locators",
-    )
-    publish_locator(
-        profile=PORTAL_PROFILE,
-        locname="PointAddress_Standalone",
-        locdata=os.path.join(LOCATOR_DIR, "PointAddress_Standalone.loc"),
-        desc="Address-only locator for use in batch geocoding.",
-        batchsize=5000,
-        sharing="ORG",
-        hosted_folder="Locators",
     )
 
-    # --- Distance marker POI locators ---
-    # Six individual POI locators (one per marker variant) are combined into
-    # a single composite to support different name/type search combinations.
-    dist_marker_locs = [
-        os.path.join(LOCATOR_DIR, f"POI_DistMrks{i}.loc") for i in range(1, 7)
-    ]
-    for i, loc_path in enumerate(dist_marker_locs, start=1):
-        create_individual_loc(
-            layer="DistanceMarkers",
-            locname=f"POI_DistMrks{i}",
-            version="CURRENT_VERSION",
-        )
-    create_composite_loc(name="Composite_Distmarkers", input_locs=dist_marker_locs)
-    
     publish_locator(
         profile=PORTAL_PROFILE,
-        locname="POI_DistanceMarkers",
-        locdata=os.path.join(LOCATOR_DIR, "composite_distmarkers.loc"),
+        locname="PointAddress_MLGW_Units",
+        locdata=os.path.join(LOCATOR_DIR, "PointAddress_MLGW_Units.loc"),
         desc=(
-            "Includes different combinations of distance marker "
-            "names and types for searching purposes."
+            "Point address locator that finds addresses that have unit information. "
+            "The reference data was preprocesed via FME and uploaded to Portal, then "
+            "downloaded to local dirs. Note that only data which matches SC9-1-1 "
+            "address points is loaded"
         ),
-        batchsize=10000,
+        batchsize=5000,
         sharing="ORG",
         hosted_folder="Locators",
     )
