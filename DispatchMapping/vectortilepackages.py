@@ -86,11 +86,11 @@ def create_vtpk(proj_path, proj_name, map_index, vtpkname):
     return new_vtpk
 
 
-def publish_vtpk(itemid, name, description):
+def publish_vtpk(itemid, name, description, prof):
     '''Publish and replace existing hosted tile layers to preserve ItemIDs'''
 
     # Connect to arcgis online using a saved profile and set static params
-    gis = GIS(profile='agol', verify_cert=True)
+    gis = GIS(profile=prof, verify_cert=True)
     date_time = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
     dirpath = os.path.join(proj_path, "VectorTilePackages")
     arcpy.env.overwriteOutput = True
@@ -107,7 +107,7 @@ def publish_vtpk(itemid, name, description):
         return None
     full_vtpk_path = os.path.join(dirpath, matching_file[0])
 
-    # Upload vector tile package file to arcgis online
+    # Upload vector tile package file to agol or enterprise
     item_properties = {
         "title": f"Basemap_{name}_{date_time}",
         "tags": 'VTPK',
@@ -119,7 +119,7 @@ def publish_vtpk(itemid, name, description):
     # Create folder if it doesn't already exist
     folder_name = "Vector Tile Layers"
     existing_folder = gis.content.folders.get(folder_name)
-    folder = (gis.content.folder.create(folder_name) 
+    folder = (gis.content.folders.create(folder_name) 
               if existing_folder is None 
               else existing_folder)
 
@@ -127,41 +127,51 @@ def publish_vtpk(itemid, name, description):
     vtpk_item = folder.add(item_properties, full_vtpk_path)
 
     # Publish new item, replace existing, and share with org
-    if vtpk_item:   # Verify that 'add' operation completes before proceeding
-        # Using a Future object, make sure that it has been resolved:
+    if vtpk_item:
         vtpk_item = (vtpk_item.result() 
                      if hasattr(vtpk_item, 'result') 
                      else vtpk_item)
         vtpk_service_item = vtpk_item.publish()
+        time.sleep(3)  # Wait for publish to complete
+        
+        # Get the service ID, not the package ID
+        service_id = vtpk_service_item.id  # Use the newly published service ID
+    
         search_results = gis.content.search(query=f"id:{itemid}", max_items=1)
-        desired_title = f"RadiusBasemap_{name}"  # Title without date suffix
+        desired_title = f"Basemap_{name}"  # Title without date suffix
 
         if len(search_results) > 0:
             try:
-                # Replace existing item in arcgis online. 
-                # Old version is archived. Set Sharing to Org
-                gis.content.replace_service(itemid, vtpk_service_item.id)
+                # Replace existing item in arcgis online
+                gis.content.replace_service(itemid, service_id)
+                # Set service sharing after replacement
+                vtpk_service_item.sharing.sharing_level = SharingLevel.ORG
 
                 # Strip date from title of replaced item
                 try:
                     existing_item = gis.content.get(itemid)
                     if existing_item:
                         existing_item.update({'title': desired_title})
+                        # Also update the service title:
+                        vtpk_service_item.update({'title': desired_title})
                         existing_item.sharing.sharing_level = SharingLevel.ORG
                 except Exception as exc:
                     print(f"Warning: could not update title "
                           f"for replaced item: {exc}")
 
                 print(f"Successfully published "
-                      f"'RadiusBasemap_{name}_{date_time}'")
+                      f"'RadiusBasemap_{name}_{date_time}' in {prof.lower()}")
             except arcpy.ExecuteError:
                 print(f"Error publishing vector tile package: "
                       f"{arcpy.GetMessages(1)}")
         else:
             # No existing item to replace
+            vtpk_service_item.sharing.sharing_level = SharingLevel.ORG
             # Ensure that the newly uploaded item has the date removed
             try:
                 vtpk_item.update({'title': desired_title})
+                # Also update the service title:
+                vtpk_service_item.update({'title': desired_title})
             except Exception as exc:
                 print(f"Warning: could not update title for new item: {exc}")
 
@@ -170,11 +180,11 @@ def publish_vtpk(itemid, name, description):
             print("WARNING: Apps that depend on static ItemIDs may break")
 
 
-def hosted_file_cleanup(pattern, layer_type, start_index):
+def hosted_file_cleanup(pattern, layer_type, start_index, prof):
     """Clean up old vector tile packages from arcgis online"""
 
     # Connect to arcgis online and list all services based on layer type
-    gis = GIS(profile='agol', verify_cert=True)
+    gis = GIS(profile=prof, verify_cert=True)
     results = gis.content.search(query="*", 
                                  item_type=layer_type, 
                                  max_items=100)
@@ -212,8 +222,6 @@ desc = (
     "dispatch mapping applications"
 )
 
-# Note: the itemIDs to replace are the vector tile packages themselves, 
-# NOT the hosted layers
 create_vtpk(proj_path=proj_path, 
             proj_name='Dispatch Map.aprx', 
             map_index=0, 
@@ -224,7 +232,8 @@ cleanup_local_files(dirpath=vtpk_path,
                     del_index=1)
 publish_vtpk(itemid='e39d1c8c10e9469d8c66f1d2745f12aa', 
              name='WithoutImagery', 
-             description=desc)
+             description=desc,
+             prof='agol')
 
 create_vtpk(proj_path=proj_path, 
             proj_name='Dispatch Map.aprx', 
@@ -235,7 +244,8 @@ cleanup_local_files(dirpath=vtpk_path,
                     del_index=1)
 publish_vtpk(itemid='45e01684cb5d43179521d03b4cdec3a2', 
              name='WithImagery', 
-             description=desc)
+             description=desc,
+             prof='agol')
 
 create_vtpk(proj_path=proj_path, 
             proj_name='Dispatch Map.aprx', 
@@ -246,7 +256,18 @@ cleanup_local_files(dirpath=vtpk_path,
                     del_index=1)
 publish_vtpk(itemid='e3ff47bdfb7f4bf797f1916a35361b6a', 
              name='RapidSOS_Style', 
-             description=desc)
+             description=desc,
+             prof='agol')
+
+publish_vtpk(itemid='198e58fbd36b44f595734a36785a3c5a', 
+             name='RapidSOS_Style',
+             description=desc,
+             prof='portal')
+
+publish_vtpk(itemid='', 
+             name='WithImagery',
+             description=desc,
+             prof='portal')
 
 end_time = time.time()  # End timing
 print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes.\n")
@@ -260,22 +281,44 @@ start_time = time.time()  # Start timing
 # Be careful with RegEx edits.
 hosted_file_cleanup(pattern=r"WithoutImagery_\d{14}", 
                     layer_type=r"Vector Tile Package", 
-                    start_index=0)
+                    start_index=0,
+                    prof='agol')
 hosted_file_cleanup(pattern=r"WithoutImagery_\d{4}_\d{2}_\d{2}_\d{2}_\d{2}", 
                     layer_type=r"Vector Tile Service", 
-                    start_index=0)
+                    start_index=0,
+                    prof='agol')
 hosted_file_cleanup(pattern=r"WithImagery_\d{14}", 
                     layer_type=r"Vector Tile Package", 
-                    start_index=0)
+                    start_index=0,
+                    prof='agol')
 hosted_file_cleanup(pattern=r"With_Imagery_\d{4}_\d{2}_\d{2}_\d{2}_\d{2}", 
                     layer_type=r"Vector Tile Service", 
-                    start_index=0)
-hosted_file_cleanup(pattern=r"RapidSOS_Style_\d{14}", 
+                    start_index=0,
+                    prof='agol')
+hosted_file_cleanup(pattern=r"rapidsos_style_\d{14}", 
+                    layer_type=r"vector tile package", 
+                    start_index=0,
+                    prof='agol')
+hosted_file_cleanup(pattern=r"rapidsos_style_\d{4}_\d{2}_\d{2}_\d{2}_\d{2}", 
+                    layer_type=r"vector tile service", 
+                    start_index=0,
+                    prof='agol')
+hosted_file_cleanup(pattern=r"RapidSOS_Style", 
                     layer_type=r"Vector Tile Package", 
-                    start_index=0)
-hosted_file_cleanup(pattern=r"RapidSOS_Style_\d{4}_\d{2}_\d{2}_\d{2}_\d{2}", 
+                    start_index=0,
+                    prof='portal')
+hosted_file_cleanup(pattern=r"RapidSOS_Style", 
                     layer_type=r"Vector Tile Service", 
-                    start_index=0)
+                    start_index=1,
+                    prof='portal')
+hosted_file_cleanup(pattern=r"WithImagery", 
+                    layer_type=r"Vector Tile Package", 
+                    start_index=0,
+                    prof='portal')
+hosted_file_cleanup(pattern=r"With_Imagery", 
+                    layer_type=r"Vector Tile Service", 
+                    start_index=1,
+                    prof='portal')
 print("Done cleaning up old files")
 
 end_time = time.time()  # End timing
