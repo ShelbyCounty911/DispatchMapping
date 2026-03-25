@@ -10,7 +10,6 @@ import msvcrt
 import ctypes
 import ctypes.wintypes
 from arcgis.gis import GIS
-import json
 import os
 import configparser
 
@@ -19,7 +18,7 @@ import configparser
 AGOL_PROFILE_NAME = "agol"
 PORTAL_PROFILE_NAME = "portal"
 DEFAULT_AGOL_URL = "https://www.arcgis.com"
-DEFAULT_PORTAL_URL = "https://arcgis.shelbycounty911.org/portal/home"
+DEFAULT_PORTAL_URL = "https://webportal12-0.int.shelbycounty911.org/portal/home"
 
 
 # ~~~~~~ Console helpers ~~~~~~ #
@@ -267,18 +266,38 @@ def create_profile(profile):
 
 
 def upgrade_profile_version(profile_path=None):
+    """Remove only old-format managed profiles so arcgis can recreate them correctly."""
     if profile_path is None:
         profile_path = os.path.expanduser("~/.arcgisprofile")
+
+    if not os.path.exists(profile_path):
+        return
 
     config = configparser.ConfigParser()
     config.read(profile_path)
 
-    for section in config.sections():
-        config[section]["version"] = "1.4"  # add or overwrite
+    managed_profiles = {AGOL_PROFILE_NAME, PORTAL_PROFILE_NAME}
+    removed = []
 
-    with open(profile_path, 'w') as f:
-        config.write(f)
-    print("Set .arcgisprofile version to 1.4.")
+    for section in list(config.sections()):
+        if section not in managed_profiles:
+            continue  # leave unrelated profiles untouched
+        version = config[section].get("version", "0")
+        try:
+            if float(version) < 1.3:
+                config.remove_section(section)
+                removed.append(section)
+        except ValueError:
+            # Unparseable version — remove to be safe
+            config.remove_section(section)
+            removed.append(section)
+
+    if removed:
+        with open(profile_path, "w") as f:
+            config.write(f)
+        print(f"Removed old-format profiles: {removed}. They will be recreated correctly.")
+    else:
+        print("All managed profiles are up to date.")
 
 
 # ~~~~~~ Entry point ~~~~~~ #
