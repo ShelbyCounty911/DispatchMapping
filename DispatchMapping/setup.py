@@ -1,145 +1,286 @@
+# -*- coding: utf-8 -*-
 ## Script to set up and validate connections and credentials that are needed
 ## for the Dispatch Mapping project.
 ## This is intended to be run once at the start of the project setup
-## or whenever connection issues arise (including expired credentials) 
+## or whenever connection issues arise (including expired credentials)
 
-from arcgis.gis import GIS
+import sys
 import time
 import msvcrt
-import sys
+import ctypes
+import ctypes.wintypes
+from arcgis.gis import GIS
 
-#~~~~~~ User-defined variables ~~~~~~#
-agol_profile_name = "agol"
-portal_profile_name = "portal"
-default_agol_url = 'https://scecd.maps.arcgis.com/home'
-default_portal_url = 'https://arcgis.shelbycounty911.org/portal/home/'
 
+# ~~~~~~ User-defined variables ~~~~~~ #
+AGOL_PROFILE_NAME = "agol"
+PORTAL_PROFILE_NAME = "portal"
+DEFAULT_AGOL_URL = "https://www.arcgis.com"
+DEFAULT_PORTAL_URL = "https://arcgis.shelbycounty911.org/portal/home"
+
+
+# ~~~~~~ Console helpers ~~~~~~ #
+
+def _set_raw_console_mode():
+    """Set the console to raw input mode (no line buffering, no echo).
+
+    Returns:
+        tuple: The input handle and original console mode, so they can
+               be restored later with _restore_console_mode().
+    """
+    ENABLE_PROCESSED_INPUT = 0x0001
+    ENABLE_LINE_INPUT = 0x0002
+    ENABLE_ECHO_INPUT = 0x0004
+    STD_INPUT_HANDLE = -10
+
+    kernel32 = ctypes.windll.kernel32
+    h_in = kernel32.GetStdHandle(STD_INPUT_HANDLE)
+    old_mode = ctypes.wintypes.DWORD()
+    kernel32.GetConsoleMode(h_in, ctypes.byref(old_mode))
+    new_mode = (ENABLE_PROCESSED_INPUT) & ~(ENABLE_LINE_INPUT) & ~(ENABLE_ECHO_INPUT)
+    kernel32.SetConsoleMode(h_in, new_mode)
+    return h_in, old_mode
+
+
+def _restore_console_mode(h_in, old_mode):
+    """Restore the console to a previously saved input mode.
+
+    Args:
+        h_in: The console input handle returned by _set_raw_console_mode().
+        old_mode: The original mode returned by _set_raw_console_mode().
+    """
+    ctypes.windll.kernel32.SetConsoleMode(h_in, old_mode)
+
+
+def _read_char():
+    """Read one logical keypress, discarding special-key sequences.
+
+    Returns:
+        str | None: The character, or None if it was a special key.
+    """
+    char = msvcrt.getwch()
+    # Special keys (arrows, F-keys, etc.) emit a two-char sequence
+    # starting with \\x00 or \\xe0 - consume and discard both chars
+    if char in ("\x00", "\xe0"):
+        msvcrt.getwch()
+        return None
+    return char
+
+
+def _append_masked(chars, pwd):
+    """Append characters to the password, printing an asterisk for each.
+
+    Args:
+        chars (str): Characters to append.
+        pwd (str): The current password string.
+
+    Returns:
+        str: The updated password.
+    """
+    for c in chars:
+        pwd += c
+        sys.stdout.write("*")
+    sys.stdout.flush()
+    return pwd
+
+
+# ~~~~~~ User input helpers ~~~~~~ #
 
 def ask_yes_no(question):
-    """Generic yes or no input function"""
+    """Prompt the user for a yes or no response.
+
+    Args:
+        question (str): The question to display to the user.
+
+    Returns:
+        bool: True if the user answered yes, False if no.
+    """
     while True:
         response = input(question + " (yes or no): ").strip().lower()
-        if response in ['yes', 'y', 'aye']:
+        if response in ["yes", "y", "aye"]:
             return True
-        elif response in ['no', 'n', 'nay']:
+        elif response in ["no", "n", "nay"]:
             return False
         else:
-            print("Invalid response. Please answer 'yes' or 'no'")
+            print("Invalid response. Please answer 'yes' or 'no'.")
 
 
 def get_password_masked(prompt="Enter password: "):
-    print(prompt, end='', flush=True)
+    """Prompt the user for a password, masking input with asterisks.
+
+    Supports both typed input and pasted text via right-click. Each
+    character is displayed as '*' and backspace removes characters.
+
+    Args:
+        prompt (str): The prompt to display before accepting input.
+
+    Returns:
+        str: The password entered by the user.
+    """
+    h_in, old_mode = _set_raw_console_mode()
+    print(prompt.removesuffix(": ") + " (right-click to paste from clipboard): ",
+          end="", flush=True)
     password = ""
-    while True:
-        # Get a single character without printing it to the screen
-        char = msvcrt.getch()
-        
-        # Check for Enter key (carriage return)
-        if char in [b'\r', b'\n']:
-            print() # Move to the next line
-            return password
-        
-        # Check for Backspace
-        elif char == b'\x08':
-            if len(password) > 0:
-                password = password[:-1]
-                # Erase the star from the screen
-                sys.stdout.write('\b \b')
-                sys.stdout.flush()
-        
-        # Add character to password and print a star
-        else:
-            try:
-                password += char.decode('utf-8')
-                sys.stdout.write('*')
-                sys.stdout.flush()
-            except UnicodeDecodeError:
-                pass # Ignore non-decodable keys
+    done = False
+
+    try:
+        while not done:
+            char = _read_char()
+            if char is None:
+                continue
+
+            # Enter - finish input
+            if char in ("\r", "\n"):
+                done = True
+
+            # Backspace - remove last character
+            elif char == "\x08":
+                if password:
+                    password = password[:-1]
+                    sys.stdout.write("\b \b")
+                    sys.stdout.flush()
+
+            # Normal character
+            else:
+                password = _append_masked(char, password)
+
+    finally:
+        _restore_console_mode(h_in, old_mode)
+
+    print()
+    return password
+
+
+# ~~~~~~ Profile management ~~~~~~ #
+
+def _prompt_for_url(profile):
+    """Prompt the user to confirm or override the default URL for a profile.
+
+    Args:
+        profile (str): The name of the profile being created.
+
+    Returns:
+        str: The URL to use for this profile.
+    """
+    if profile == AGOL_PROFILE_NAME:
+        default_url = DEFAULT_AGOL_URL
+        label = "ArcGIS Online"
+    elif profile == PORTAL_PROFILE_NAME:
+        default_url = DEFAULT_PORTAL_URL
+        label = "ArcGIS Portal"
+    else:
+        print(f"Unexpected profile name '{profile}'.")
+        return input("Enter the URL for this profile: ")
+
+    print(f"The default {label} URL is: {default_url}")
+    if ask_yes_no(f"Use the default {label} URL?"):
+        return default_url
+    return input(f"Enter alternative {label} URL: ")
+
+
+def _prompt_for_credentials(profile):
+    """Prompt the user for a URL, username, and password for a profile.
+
+    Args:
+        profile (str): The name of the profile being created.
+
+    Returns:
+        tuple[str, str, str]: The URL, username, and password.
+    """
+    url = _prompt_for_url(profile)
+    username = input(f"Enter '{profile}' username: ")
+    password = get_password_masked("Enter password: ")
+    return url, username, password
 
 
 def validate_profile(profile):
-    '''Validate existing profiles'''
+    """Attempt to connect to ArcGIS using an existing saved profile.
+
+    Args:
+        profile (str): The name of the ArcGIS profile to validate.
+
+    Returns:
+        bool: True if the connection succeeded, False otherwise.
+    """
     try:
         gis = GIS(profile=profile)
         if gis.users.me:
-            print(f"Successfully connected to {profile}")
+            print(f"Successfully connected using profile '{profile}'.")
             return True
         return False
-    except:
-        print(f"Could not connect using '{profile}'")
-        print("Reminder: profiles are saved in the .arcgisprofile file "
-              "that can be found in 'C:\\Users\\<User Name>'\n")
+    except Exception:
+        print(f"Could not connect using profile '{profile}'.")
+        print(
+            "Reminder: profiles are saved in the .arcgisprofile file "
+            "found at 'C:\\Users\\<User Name>'.\n"
+        )
         return False
 
 
 def create_profile(profile):
-    """Check if an ArcGIS Online or Portal profile exists and is valid. """
+    """Create and validate an ArcGIS Online or Portal profile.
 
-    # Initialize with a default value
-    url = None
-    username = None
-    password = None
+    If a valid saved profile already exists, it is reused. Otherwise,
+    the user is prompted for a URL, username, and password to create
+    a new profile.
+
+    Args:
+        profile (str): The name of the profile to create or validate.
+
+    Returns:
+        bool: True if the profile was created and verified, False otherwise.
+    """
+    if validate_profile(profile):
+        return True
+
+    print(f"Creating '{profile}' profile...")
 
     try:
-        if validate_profile(profile) == False:
-            print(f"Creating '{profile}' profile...")
-
-            # Autofill URL for AGOL 
-            if profile == agol_profile_name:    
-                print(f"The default ArcGIS Online URL is: {default_agol_url}")
-                if ask_yes_no("Use the default ArcGIS Online URL?"):
-                    url = default_agol_url
-                else:
-                    url = input("Enter alternative ArcGIS Online URL: ")
-
-            # Autofill URL for Portal
-            elif profile == portal_profile_name:    
-                print(f"The default ArcGIS Portal URL is: {default_portal_url}")
-                if ask_yes_no("Use the default Portal URL?"):
-                    url = default_portal_url
-                else:
-                    url = input("Enter alternative ArcGIS Portal URL: ")
-
-            # Handle unexpected profile names
-            else:
-                print(f"Unexpected profile name of '{profile}'")
-                url = input("Enter the URL for this profile: ")
-
-            # Now prompt for username and password
-            username = input(f"Enter '{profile}' username: ")
-            password = get_password_masked("Enter password: ")
-            print(f"Successfully created '{profile}' profile.")
-
-        else:
-            pass    # Profile has been validated. Continue...
-
+        url, username, password = _prompt_for_credentials(profile)
     except Exception as e:
-        print(f"Failed to create '{profile}' profile: {e}")
+        print(f"Failed to gather credentials for '{profile}': {e}")
         return False
 
-    # And try validate the new profile
     try:
-        gis = GIS(url=url, 
-                    username=username, 
-                    password=password, 
-                    profile=profile, 
-                    verify_cert=True)
+        gis = GIS(
+            url=url,
+            username=username.strip(),
+            password=password.strip(),
+            profile=profile,
+            verify_cert=True,
+        )
         if gis and gis.users.me:
             print(f"Profile '{profile}' verified successfully.")
             return True
-        else:
-            print(f"Failed to validate profile '{profile}'. "
-                    f"Please check your credentials and try again.")
-            return False
+        print(
+            f"Failed to validate profile '{profile}'. "
+            "Please check your credentials and try again."
+        )
+        return False
+
     except Exception as e:
         print(f"Failed to validate profile '{profile}': {e}")
         return False
 
 
-#~~~~~~ Step 1: Verify that profiles exist and can validate correctly ~~~~~~#
-print("Step 1: Validating connectivity...")
-start_time = time.time()
-create_profile(agol_profile_name)
-create_profile(portal_profile_name)
-end_time = time.time()
-print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes.\n")
+# ~~~~~~ Entry point ~~~~~~ #
+
+def main():
+    """Validate connectivity for all required ArcGIS profiles.
+
+    Runs through each profile defined for the Dispatch Mapping project,
+    creating or re-validating credentials as needed, and reports the
+    total time elapsed.
+    """
+    print("Step 1: Validating connectivity...")
+    start_time = time.time()
+
+    create_profile(AGOL_PROFILE_NAME)
+    create_profile(PORTAL_PROFILE_NAME)
+
+    end_time = time.time()
+    print(f"Time elapsed: {(end_time - start_time) / 60:.2f} minutes.\n")
+
+
+if __name__ == "__main__":
+    main()
