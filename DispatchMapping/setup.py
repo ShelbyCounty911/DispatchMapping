@@ -10,6 +10,9 @@ import msvcrt
 import ctypes
 import ctypes.wintypes
 from arcgis.gis import GIS
+import json
+import os
+import configparser
 
 
 # ~~~~~~ User-defined variables ~~~~~~ #
@@ -263,6 +266,21 @@ def create_profile(profile):
         return False
 
 
+def upgrade_profile_version(profile_path=None):
+    if profile_path is None:
+        profile_path = os.path.expanduser("~/.arcgisprofile")
+
+    config = configparser.ConfigParser()
+    config.read(profile_path)
+
+    for section in config.sections():
+        config[section]["version"] = "1.4"  # add or overwrite
+
+    with open(profile_path, 'w') as f:
+        config.write(f)
+    print("Set .arcgisprofile version to 1.4.")
+
+
 # ~~~~~~ Entry point ~~~~~~ #
 
 def main():
@@ -275,6 +293,10 @@ def main():
     print("Step 1: Validating connectivity...")
     start_time = time.time()
 
+    # Upgrade .arcgisprofile version if needed
+    upgrade_profile_version()
+
+    # Create and validate profiles for ArcGIS Online and Portal
     create_profile(AGOL_PROFILE_NAME)
     create_profile(PORTAL_PROFILE_NAME)
 
