@@ -591,128 +591,129 @@ if __name__ == "__main__":
     # ------------------------------------------------------------------
     # Step 1: Stage source data
     # ------------------------------------------------------------------
-    print("Step 1: Staging source layers for locator builds...")
+    print("Staging source layers for locator builds...")
     t0 = time.time()
 
-    # copy_files(
-    #     source_layer="ROAD",
-    #     source_gdb=SOURCE_GDB,
-    #     dest_layer=RCL_LAYER_NAME,
-    #     dest_gdb=STAGING_GDB,
-    # )
-    # copy_files(
-    #     source_layer="ADDRESS",
-    #     source_gdb=SOURCE_GDB,
-    #     dest_layer=SSAP_LAYER_NAME,
-    #     dest_gdb=STAGING_GDB,
-    # )
-    # download_files(
-    #     gdb_name="LocatorData.gdb",
-    #     layer_name="DistanceMarkers",
-    #     item_id="3b8ff43116c04ddab019af4c40e87d92",
-    #     prof=AGOL_PROFILE,
-    # )
-    # download_files(
-    #     gdb_name="LocatorData.gdb",
-    #     layer_name="MLGW_Units",
-    #     item_id="3e9f41105b8f44949e58a7d2224e0143",
-    #     prof=PORTAL_PROFILE,
-    # )
+    copy_files(
+        source_layer="ROAD",
+        source_gdb=SOURCE_GDB,
+        dest_layer=RCL_LAYER_NAME,
+        dest_gdb=STAGING_GDB,
+    )
+    copy_files(
+        source_layer="ADDRESS",
+        source_gdb=SOURCE_GDB,
+        dest_layer=SSAP_LAYER_NAME,
+        dest_gdb=STAGING_GDB,
+    )
+    download_files(
+        gdb_name="LocatorData.gdb",
+        layer_name="DistanceMarkers",
+        item_id="3b8ff43116c04ddab019af4c40e87d92",
+        prof=AGOL_PROFILE,
+    )
+    download_files(
+        gdb_name="LocatorData.gdb",
+        layer_name="MLGW_Units",
+        item_id="3e9f41105b8f44949e58a7d2224e0143",
+        prof=PORTAL_PROFILE,
+    )
 
 
-    # print(f"Step 1 complete. Elapsed: {(time.time() - t0) / 60:.2f} min\n")
+    print(f"Source files successfully staged. Elapsed: "
+          f"{(time.time() - t0) / 60:.2f} min\n")
 
-    # # ------------------------------------------------------------------
-    # # Step 2: Create/rebuild locators and publish
-    # # ------------------------------------------------------------------
-    # print("Step 2: Creating/rebuilding and publishing locators...")
-    # t0 = time.time()
+    # ------------------------------------------------------------------
+    # Step 2: Create/rebuild locators and publish
+    # ------------------------------------------------------------------
+    print("Creating/rebuilding and publishing locators...")
+    t0 = time.time()
 
-    # # --- General composite (point + street) ---
-    # create_individual_loc(
-    #     layer=SSAP_LAYER_NAME, locname="PtAddress_General", version="CURRENT_VERSION"
-    # )
-    # create_individual_loc(
-    #     layer=RCL_LAYER_NAME, locname="StAddress_General", version="CURRENT_VERSION"
-    # )
-    # create_composite_loc(
-    #     name="Composite_General",
-    #     input_locs=[
-    #         os.path.join(LOCATOR_DIR, "PtAddress_General.loc"),
-    #         os.path.join(LOCATOR_DIR, "StAddress_General.loc"),
-    #     ],
-    # )
-    # publish_locator(
-    #     profile=PORTAL_PROFILE,
-    #     locname="Composite_General",
-    #     locdata=os.path.join(LOCATOR_DIR, "Composite_General.loc"),
-    #     desc=(
-    #         "Composite of point and street address locators. "
-    #         "Intended for use by call-plotting applications."
-    #     ),
-    #     batchsize=1000,
-    #     sharing="ORG",
-    #     hosted_folder="Locators",
-    # )
+    # --- General composite (point + street) ---
+    create_individual_loc(
+        layer=SSAP_LAYER_NAME, locname="PtAddress_General", version="CURRENT_VERSION"
+    )
+    create_individual_loc(
+        layer=RCL_LAYER_NAME, locname="StAddress_General", version="CURRENT_VERSION"
+    )
+    create_composite_loc(
+        name="Composite_General",
+        input_locs=[
+            os.path.join(LOCATOR_DIR, "PtAddress_General.loc"),
+            os.path.join(LOCATOR_DIR, "StAddress_General.loc"),
+        ],
+    )
+    publish_locator(
+        profile=PORTAL_PROFILE,
+        locname="Composite_General",
+        locdata=os.path.join(LOCATOR_DIR, "Composite_General.loc"),
+        desc=(
+            "Composite of point and street address locators. "
+            "Intended for use by call-plotting applications."
+        ),
+        batchsize=1000,
+        sharing="ORG",
+        hosted_folder="Locators",
+    )
 
-    # # --- Standalone batch locators ---
-    # create_individual_loc(
-    #     layer=RCL_LAYER_NAME,
-    #     locname="StreetAddress_Standalone",
-    #     version="CURRENT_VERSION",
-    # )
-    # create_individual_loc(
-    #     layer=SSAP_LAYER_NAME,
-    #     locname="PointAddress_Standalone",
-    #     version="CURRENT_VERSION",
-    # )
-    # publish_locator(
-    #     profile=PORTAL_PROFILE,
-    #     locname="StreetAddress_Standalone",
-    #     locdata=os.path.join(LOCATOR_DIR, "StreetAddress_Standalone.loc"),
-    #     desc="Streets-only locator for use in batch geocoding.",
-    #     batchsize=5000,
-    #     sharing="ORG",
-    #     hosted_folder="Locators",
-    # )
-    # publish_locator(
-    #     profile=PORTAL_PROFILE,
-    #     locname="PointAddress_Standalone",
-    #     locdata=os.path.join(LOCATOR_DIR, "PointAddress_Standalone.loc"),
-    #     desc="Address-only locator for use in batch geocoding.",
-    #     batchsize=5000,
-    #     sharing="ORG",
-    #     hosted_folder="Locators",
-    # )
+    # --- Standalone batch locators ---
+    create_individual_loc(
+        layer=RCL_LAYER_NAME,
+        locname="StreetAddress_Standalone",
+        version="CURRENT_VERSION",
+    )
+    create_individual_loc(
+        layer=SSAP_LAYER_NAME,
+        locname="PointAddress_Standalone",
+        version="CURRENT_VERSION",
+    )
+    publish_locator(
+        profile=PORTAL_PROFILE,
+        locname="StreetAddress_Standalone",
+        locdata=os.path.join(LOCATOR_DIR, "StreetAddress_Standalone.loc"),
+        desc="Streets-only locator for use in batch geocoding.",
+        batchsize=5000,
+        sharing="ORG",
+        hosted_folder="Locators",
+    )
+    publish_locator(
+        profile=PORTAL_PROFILE,
+        locname="PointAddress_Standalone",
+        locdata=os.path.join(LOCATOR_DIR, "PointAddress_Standalone.loc"),
+        desc="Address-only locator for use in batch geocoding.",
+        batchsize=5000,
+        sharing="ORG",
+        hosted_folder="Locators",
+    )
 
-    # # --- Distance marker and other POI locators ---
-    # dist_marker_locs = [
-    #     os.path.join(LOCATOR_DIR, f"POI_DistMrks{i}.loc") for i in range(1, 7)
-    # ]
-    # for i, loc_path in enumerate(dist_marker_locs, start=1):
-    #     create_individual_loc(
-    #         layer="DistanceMarkers",
-    #         locname=f"POI_DistMrks{i}",
-    #         version="CURRENT_VERSION",
-    #     )
+    # --- Distance marker and other POI locators ---
+    dist_marker_locs = [
+        os.path.join(LOCATOR_DIR, f"POI_DistMrks{i}.loc") for i in range(1, 7)
+    ]
+    for i, loc_path in enumerate(dist_marker_locs, start=1):
+        create_individual_loc(
+            layer="DistanceMarkers",
+            locname=f"POI_DistMrks{i}",
+            version="CURRENT_VERSION",
+        )
 
-    # create_composite_loc(
-    #     name="Composite_Distmarkers", 
-    #     input_locs=dist_marker_locs
-    #     )
+    create_composite_loc(
+        name="Composite_Distmarkers", 
+        input_locs=dist_marker_locs
+        )
     
-    # publish_locator(
-    #     profile=PORTAL_PROFILE,
-    #     locname="POI_DistanceMarkers",
-    #     locdata=os.path.join(LOCATOR_DIR, "composite_distmarkers.loc"),
-    #     desc=(
-    #         "Includes different combinations of distance marker "
-    #         "names and types for searching purposes."
-    #     ),
-    #     batchsize=10000,
-    #     sharing="ORG",
-    #     hosted_folder="Locators",
-    # )
+    publish_locator(
+        profile=PORTAL_PROFILE,
+        locname="POI_DistanceMarkers",
+        locdata=os.path.join(LOCATOR_DIR, "composite_distmarkers.loc"),
+        desc=(
+            "Includes different combinations of distance marker "
+            "names and types for searching purposes."
+        ),
+        batchsize=10000,
+        sharing="ORG",
+        hosted_folder="Locators",
+    )
 
     # --- MLGW Units locator ---
 
@@ -737,4 +738,5 @@ if __name__ == "__main__":
         hosted_folder="Locators",
     )
 
-    print(f"Step 2 complete. Elapsed: {(time.time() - t0) / 60:.2f} min\n")
+    print(f"Locator rebuild and pubishing complete. "
+          f"Elapsed: {(time.time() - t0) / 60:.2f} min\n")
