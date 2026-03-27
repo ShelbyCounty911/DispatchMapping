@@ -65,10 +65,27 @@ PORTAL_PUBLISH_CONFIGS = [
     },
 ]
 
-# (prof, layer_type)
+# Stable service item IDs that must never be deleted, keyed by profile.
+# These are the ItemIDs whose tile content gets replaced in-place each run
+# so that apps referencing them by ID continue to work.
+_STABLE_SERVICE_IDS: dict[str, frozenset] = {
+    prof: frozenset(
+        cfg["itemid"]
+        for cfg in (*AGOL_PUBLISH_CONFIGS, *PORTAL_PUBLISH_CONFIGS)
+        if cfg["prof"] == prof
+    )
+    for prof in ("agol", "portal")
+}
+
+# (prof, layer_type) — one entry per item type per profile to clean up.
+# Vector Tile Packages are deleted unconditionally (all are transient upload
+# artifacts). Vector Tile Layer services are deleted except for the stable
+# ItemIDs listed in _STABLE_SERVICE_IDS.
 CLEANUP_CONFIGS = [
     ("agol",   "Vector Tile Package"),
+    ("agol",   "Vector Tile Layer"),
     ("portal", "Vector Tile Package"),
+    ("portal", "Vector Tile Layer"),
 ]
 
 DESC = (
@@ -152,6 +169,48 @@ def create_vtpk(proj_path, proj_name, map_index, vtpkname):
         return None
 
     return new_vtpk
+
+
+def replace_service_with_retry(gis, service_id, itemid, name, max_attempts=10, base_wait=15):
+    """
+    Attempt replace_service up to max_attempts times with exponential backoff.
+
+    The ArcGIS Online replace_service endpoint occasionally returns Error Code 0
+    (a transient server-side failure) even when the new service is fully ready.
+    Retrying with a short sleep resolves this in practice.
+
+    Args:
+        gis (GIS):          Authenticated GIS object.
+        service_id (str):   Item ID of the newly published (temporary) service.
+        itemid (str):       Item ID of the stable existing service to preserve.
+        name (str):         Human-readable VTPK name, used in log messages.
+        max_attempts (int): Total number of tries before giving up.
+        base_wait (int):    Seconds to wait before the first retry; doubles each attempt.
+
+    Returns:
+        bool: True if replacement succeeded, False if all attempts failed.
+    """
+    wait = base_wait
+    for attempt in range(1, max_attempts + 1):
+        try:
+            gis.content.replace_service(
+                replace_item=service_id,
+                new_item=itemid,
+                replace_metadata=False,
+            )
+            print(f"replace_service succeeded for '{name}' on attempt {attempt}.")
+            return True
+        except Exception as exc:
+            print(
+                f"replace_service attempt {attempt}/{max_attempts} failed for '{name}': {exc}"
+            )
+            if attempt < max_attempts:
+                print(f"  Waiting {wait}s before retry...")
+                time.sleep(wait)
+                wait *= 2  # Exponential backoff: 15s, 30s, 60s, 120s
+
+    print(f"ERROR: replace_service failed for '{name}' after {max_attempts} attempts.")
+    return False
 
 
 def publish_vtpk(itemid, name, description, gis):
@@ -253,15 +312,25 @@ def publish_vtpk(itemid, name, description, gis):
         if itemid:
             search_results = gis.content.search(query=f"id:{itemid}", max_items=1)
             if search_results:
-                try:
-                    # NOTE: Despite the naming, replace_item is the NEW service
-                    # and new_item is the EXISTING stable item to preserve.
-                    gis.content.replace_service(
-                        replace_item=service_id,
-                        new_item=itemid,
-                        replace_metadata=False,
-                    )
+                # AGOL holds an internal lock on a service item for roughly
+                # 90-120 seconds after a previous replace_service completes.
+                # This lock is not reflected in item.status() - the item reports
+                # 'completed' immediately - so there is no way to poll for it.
+                # A flat pre-sleep is the most reliable workaround: it ensures
+                # the lock has cleared before the first replace attempt, avoiding
+                # wasted retries against a server that will reject us regardless.
+                pre_replace_wait = 120
+                print(f"Waiting {pre_replace_wait}s for AGOL lock to clear on '{name}'...")
+                time.sleep(pre_replace_wait)
 
+                replaced_ok = replace_service_with_retry(
+                    gis=gis,
+                    service_id=service_id,
+                    itemid=itemid,
+                    name=name,
+                )
+
+                if replaced_ok:
                     # Delete the now-orphaned temporary service item
                     temp_service = gis.content.get(service_id)
                     if temp_service:
@@ -281,8 +350,8 @@ def publish_vtpk(itemid, name, description, gis):
                         f"Successfully published "
                         f"'RadiusBasemap_{name}_{date_time}' in {gis.url}"
                     )
-                except Exception as exc:
-                    print(f"Error replacing service for '{name}': {exc}")
+                # If all retries failed, the temp service is left in place and
+                # the error has already been printed by replace_service_with_retry.
             else:
                 print(f"ItemID '{itemid}' not found. Leaving new item as is.")
                 print("WARNING: Apps that depend on static ItemIDs may break.")
@@ -308,13 +377,23 @@ def publish_vtpk(itemid, name, description, gis):
         return None
 
 
-def hosted_file_cleanup(layer_type, gis):
-    """Delete all hosted items of a given type from ArcGIS Online / Portal.
+def hosted_file_cleanup(layer_type, gis, protected_ids=frozenset()):
+    """Delete hosted items of a given type from ArcGIS Online / Portal.
+
+    For "Vector Tile Package" items every result is deleted — they are all
+    transient upload artifacts and none should be kept after publishing.
+
+    For "Vector Tile Layer" (service) items, any item whose ID appears in
+    protected_ids is skipped. Those are the stable services whose content was
+    replaced in-place and must not be removed.
 
     Args:
-        layer_type (str): The item type to delete (e.g. 'Vector Tile Package').
-        gis (GIS): An already-authenticated GIS object. Must be instantiated on
-                   the main thread. See publish_vtpk docstring for details.
+        layer_type (str):       The item type to target (e.g. 'Vector Tile Package').
+        gis (GIS):              An already-authenticated GIS object. Must be
+                                instantiated on the main thread. See publish_vtpk
+                                docstring for details.
+        protected_ids (set):    Item IDs to preserve. Only meaningful for service
+                                types; ignored for package types.
     """
     results = gis.content.search(query="*", item_type=layer_type, max_items=100)
 
@@ -323,8 +402,19 @@ def hosted_file_cleanup(layer_type, gis):
         return
 
     for item in results:
+        # Skip stable services that apps depend on via their fixed ItemID.
+        if item.id in protected_ids:
+            print(f"Skipping stable service: {item.title} ({item.id})")
+            continue
         try:
-            item.delete(permanent=True)
+            # Re-fetch by ID before deleting. publish_vtpk may have already
+            # deleted this item inline (e.g. the temp service after a successful
+            # replace), so the search snapshot can be stale by the time we get here.
+            live_item = gis.content.get(item.id)
+            if live_item is None:
+                print(f"Skipping already-deleted item: {item.title}")
+                continue
+            live_item.delete(permanent=True)
             print(f"Deleted old item: {item.title}")
         except Exception as exc:
             print(f"Error deleting item {item.title}: {exc}")
@@ -352,10 +442,10 @@ def _cleanup_task(args):
     """Worker wrapper for hosted_file_cleanup, used by the thread pool.
 
     Args:
-        args (tuple): (prof, layer_type, gis)
+        args (tuple): (prof, layer_type, gis, protected_ids)
     """
-    prof, layer_type, gis = args
-    hosted_file_cleanup(layer_type=layer_type, gis=gis)
+    prof, layer_type, gis, protected_ids = args
+    hosted_file_cleanup(layer_type=layer_type, gis=gis, protected_ids=protected_ids)
     return layer_type
 
 
@@ -397,18 +487,21 @@ def main():
     Step 1 - Build phase (sequential, arcpy is not thread-safe):
         For each VTPK config: create the package, then prune old local files.
 
-    Step 2 - Publish phase (parallel, network-bound):
-        Upload and replace all AGOL-hosted tile layers concurrently, then do
-        the same for the portal-only items.
+    Step 2 - Publish phase (sequential, network-bound):
+        Upload and replace all AGOL-hosted tile layers, then do the same for
+        the portal-only items.
 
     Step 3 - Remote cleanup phase (parallel, network-bound):
-        Delete stale packages and services from AGOL / Portal concurrently.
+        Delete all Vector Tile Package items (transient upload artifacts) and
+        any orphaned Vector Tile Layer service items from AGOL / Portal
+        concurrently. Stable service ItemIDs defined in the publish configs
+        are always preserved.
     """
 
     # ~~~~~~~~~~~~~~~~~~~~~~~ Step 0: Authenticate ~~~~~~~~~~~~~~~~~~~~~~~~~~~#
     # GIS objects must be created sequentially on the main thread.
     # They are passed into all thread pool workers to avoid profile corruption.
-    print("Step 0: Authenticating profiles (main thread)...")
+    print("Authenticating profiles (main thread)...")
     # Note: set verify_cert=False only for internal portals with self-signed certs
     gis_map = {
         "agol": GIS(profile="agol", verify_cert=True),
@@ -420,8 +513,8 @@ def main():
 
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~ Step 1: Build ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~#
     # arcpy is not thread-safe, so creation must remain sequential.
-    # print("Step 1: Building vector tile packages (sequential)...")
-    # start_time = time.time()
+    print("Building vector tile packages (sequential)...")
+    start_time = time.time()
 
     # vtpk_path = os.path.join(PROJ_PATH, "VectorTilePackages")
 
@@ -439,36 +532,35 @@ def main():
     #         del_index=1,
     #     )
 
-    # print(f"Time lapsed: {(time.time() - start_time) / 60:.2f} minutes.\n")
+    print(f"Time lapsed: {(time.time() - start_time) / 60:.2f} minutes.\n")
 
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~ Step 2: Publish ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~#
-    # publish_vtpk only uses the arcgis Python API (network I/O), so it is
-    # safe to parallelise across threads. GIS objects are passed in from
-    # gis_map - never instantiated inside the workers.
-    print(f"Step 2: Publishing VTPKs (up to {MAX_WORKERS} threads)...")
+    # Publish tasks without multi-threading. The server can get overloaded
+    # if too many publish requests are made at once, causing some to fail.
+    print(f"Publishing VTPKs...")
     start_time = time.time()
+    
+    # for cfg in AGOL_PUBLISH_CONFIGS:
+    #     _publish_task(cfg, DESC, gis_map)
 
-    # run_with_thread_pool(
-    #     tasks=AGOL_PUBLISH_CONFIGS,
-    #     worker_fn=lambda cfg: _publish_task(cfg, DESC, gis_map),
-    #     label="AGOL publish",
-    # )
-
-    # run_with_thread_pool(
-    #     tasks=PORTAL_PUBLISH_CONFIGS,
-    #     worker_fn=lambda cfg: _publish_task(cfg, DESC, gis_map),
-    #     label="Portal publish",
-    # )
+    for cfg in PORTAL_PUBLISH_CONFIGS:
+        _publish_task(cfg, DESC, gis_map)
 
     print(f"Time lapsed: {(time.time() - start_time) / 60:.2f} minutes.\n")
 
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~ Step 3: Cleanup ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~#
     # GIS objects are injected from gis_map - never instantiated inside workers.
-    print(f"Step 3: Cleaning up old remote files (up to {MAX_WORKERS} threads)...")
+    print(f"Cleaning up old remote files (up to {MAX_WORKERS} threads)...")
     start_time = time.time()
 
     cleanup_tasks = [
-        (prof, layer_type, gis_map[prof])
+        (
+            prof,
+            layer_type,
+            gis_map[prof],
+            # Protect stable service IDs for service types; packages need no protection.
+            _STABLE_SERVICE_IDS[prof] if layer_type == "Vector Tile Layer" else frozenset(),
+        )
         for prof, layer_type in CLEANUP_CONFIGS
     ]
 
