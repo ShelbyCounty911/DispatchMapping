@@ -16,6 +16,8 @@ For full documentation see: https://github.com/ShelbyCounty911/DispatchMapping
 import os
 import re
 import time
+import threading
+
 import arcpy
 import pandas as pd
 from arcgis.gis import GIS
@@ -28,12 +30,15 @@ from arcgis.gis import GIS
 ROOT_DIR = r"C:\Automation\DispatchMapping"
 AGOL_PROFILE = "agol"
 PORTAL_PROFILE = "portal"
+AGOL_URL = "https://www.arcgis.com"
+PORTAL_URL = "https://arcgis.shelbycounty911.org/portal"
 ENTERPRISE_URL = "https://arcgis.shelbycounty911.org"
+AUTH_TIMEOUT = 30  # Seconds to wait for GIS authentication before giving up
 
 # Layer-name keywords used to infer locator role via regex
-RCL_KEYWORDS = ["rcl", "road", "centerline"]
+RCL_KEYWORDS  = ["rcl", "road", "centerline"]
 SSAP_KEYWORDS = ["ssap", "address", "structure"]
-POI_KEYWORDS = ["poi", "point_of_interest", "marker", "mrk"]
+POI_KEYWORDS  = ["poi", "point_of_interest", "marker", "mrk"]
 MLGW_KEYWORDS = ["mlgw", "utility", "unit"]
 
 # ---------------------------------------------------------------------------
@@ -109,18 +114,69 @@ MLGW_FIELD_MAPPING = [
 
 LOCATOR_DIR = os.path.join(ROOT_DIR, "Locators")
 LOC_DATA_DIR = os.path.join(LOCATOR_DIR, "Data")
-STAGING_GDB = os.path.join(LOC_DATA_DIR, "LocatorData.gdb")
-TEMP_DIR = os.path.join(os.path.expanduser("~"), "AppData", "Local", "Temp")
+STAGING_GDB  = os.path.join(LOC_DATA_DIR, "LocatorData.gdb")
+TEMP_DIR     = os.path.join(os.path.expanduser("~"), "AppData", "Local", "Temp")
 
-# Names used when saving layers inside local GDBs
 SSAP_LAYER_NAME = "AddressPoints"
-RCL_LAYER_NAME = "RoadCenterlines"
+RCL_LAYER_NAME  = "RoadCenterlines"
+
+# ---------------------------------------------------------------------------
+# Authentication
+# ---------------------------------------------------------------------------
+
+def get_gis(profile: str, url: str, verify_cert: bool = True) -> GIS:
+    """Authenticate to ArcGIS with a timeout to prevent hanging on missing
+    or expired profiles.
+
+    GIS(profile=...) will hang waiting for interactive input if the profile
+    is missing or expired. Running it in a daemon thread and joining with a
+    timeout ensures the script fails fast in non-interactive or scheduled
+    contexts instead of blocking forever.
+
+    Args:
+        profile:     Saved ArcGIS profile name.
+        url:         Portal or AGOL URL.
+        verify_cert: Whether to verify SSL certificates.
+
+    Returns:
+        GIS: An authenticated GIS object.
+
+    Raises:
+        RuntimeError: If authentication times out or fails.
+    """
+    result = {"gis": None, "error": None}
+
+    def _auth():
+        try:
+            result["gis"] = GIS(
+                url=url,
+                profile=profile,
+                verify_cert=verify_cert,
+            )
+        except Exception as exc:
+            result["error"] = exc
+
+    thread = threading.Thread(target=_auth, daemon=True)
+    thread.start()
+    thread.join(timeout=AUTH_TIMEOUT)
+
+    if thread.is_alive():
+        raise RuntimeError(
+            f"Authentication timed out after {AUTH_TIMEOUT}s for profile '{profile}'. "
+            "The profile may be missing or expired. Re-run setup_connections.py "
+            "to create or refresh the profile."
+        )
+    if result["error"] is not None:
+        raise RuntimeError(
+            f"Authentication failed for profile '{profile}': {result['error']}"
+        )
+
+    return result["gis"]
 
 
 # ---------------------------------------------------------------------------
 # Helper utilities
 # ---------------------------------------------------------------------------
-
 
 def _build_keyword_pattern(keywords: list[str]) -> re.Pattern:
     """Compile a case-insensitive OR pattern from a list of keywords."""
@@ -134,7 +190,7 @@ def _ensure_gdb(gdb_path: str) -> None:
     """Create a file GDB at *gdb_path* if it does not already exist."""
     if not arcpy.Exists(gdb_path):
         folder = os.path.dirname(gdb_path)
-        name = os.path.basename(gdb_path)
+        name   = os.path.basename(gdb_path)
         arcpy.CreateFileGDB_management(folder, name)
         print(f"Created geodatabase: {gdb_path}")
 
@@ -143,19 +199,20 @@ def _ensure_gdb(gdb_path: str) -> None:
 # Core functions
 # ---------------------------------------------------------------------------
 
-
 def check_hosted_layer(profile: str, item_id: str):
-    """
-    Verify that a hosted feature layer exists and is accessible.
+    """Verify that a hosted feature layer exists and is accessible.
 
     Args:
-        profile: Name of the saved ArcGIS Online profile to authenticate with.
-        item_id: Portal item ID of the hosted feature layer.
+        profile:  Name of the saved ArcGIS profile to authenticate with.
+        item_id:  Portal item ID of the hosted feature layer.
 
     Returns:
         The portal Item object if found and accessible, otherwise None.
     """
-    gis = GIS(profile=profile, verify_cert=True)
+    url = AGOL_URL if profile == AGOL_PROFILE else PORTAL_URL
+    verify_cert = profile == AGOL_PROFILE  # False for internal portal
+    gis = get_gis(profile=profile, url=url, verify_cert=verify_cert)
+
     try:
         item = gis.content.get(item_id)
         if "layers" in item:
@@ -172,8 +229,7 @@ def check_hosted_layer(profile: str, item_id: str):
 
 
 def download_files(gdb_name: str, layer_name: str, item_id: str, prof: str) -> None:
-    """
-    Download a hosted feature layer from AGOL into a local file GDB.
+    """Download a hosted feature layer from AGOL into a local file GDB.
 
     Uses a spatial DataFrame to fetch and write the layer so that the
     spatial reference is enforced (WKID 2274).
@@ -182,9 +238,10 @@ def download_files(gdb_name: str, layer_name: str, item_id: str, prof: str) -> N
         gdb_name:   File name of the destination GDB (e.g. 'LocatorData.gdb').
         layer_name: Name to give the feature class inside the GDB.
         item_id:    AGOL item ID of the hosted feature layer to download.
+        prof:       Profile name to authenticate with.
     """
     gdb_path = os.path.join(LOC_DATA_DIR, gdb_name)
-    fc_path = os.path.join(gdb_path, layer_name)
+    fc_path  = os.path.join(gdb_path, layer_name)
     arcpy.env.overwriteOutput = True
 
     try:
@@ -210,8 +267,7 @@ def copy_files(
     dest_layer: str,
     dest_gdb: str,
 ) -> None:
-    """
-    Copy a feature class from one GDB to another (staging helper).
+    """Copy a feature class from one GDB to another (staging helper).
 
     If the destination GDB does not exist it is created. An existing
     destination feature class is deleted before copying.
@@ -230,7 +286,7 @@ def copy_files(
         return
 
     source_fc = os.path.join(source_gdb, source_layer)
-    dest_fc = os.path.join(dest_gdb, dest_layer)
+    dest_fc   = os.path.join(dest_gdb,   dest_layer)
 
     try:
         _ensure_gdb(dest_gdb)
@@ -242,14 +298,11 @@ def copy_files(
         print(f"Copied '{source_fc}' → '{dest_gdb}'")
 
     except Exception as exc:
-        print(
-            f"Error copying '{source_fc}' to '{dest_gdb}': {exc}"
-        )
+        print(f"Error copying '{source_fc}' to '{dest_gdb}': {exc}")
 
 
 def get_local_locator(search_dir: str, locname: str) -> tuple[str | None, str | None]:
-    """
-    Search *search_dir* recursively for a locator's .loc and .loz files.
+    """Search *search_dir* recursively for a locator's .loc and .loz files.
 
     Args:
         search_dir: Root directory to search.
@@ -258,9 +311,11 @@ def get_local_locator(search_dir: str, locname: str) -> tuple[str | None, str | 
     Returns:
         A (loc_path, loz_path) tuple. Either value is None if not found.
     """
-    base = os.path.splitext(locname)[0]  # strip extension if present
-    loc_target, loz_target = f"{base}.loc", f"{base}.loz"
-    loc_path, loz_path = None, None
+    base       = os.path.splitext(locname)[0]
+    loc_target = f"{base}.loc"
+    loz_target = f"{base}.loz"
+    loc_path   = None
+    loz_path   = None
 
     for root, _, files in os.walk(search_dir):
         if loc_target in files:
@@ -274,11 +329,10 @@ def get_local_locator(search_dir: str, locname: str) -> tuple[str | None, str | 
 
 
 def _resolve_field_mapping(layer: str) -> tuple[list[str] | None, str | None]:
-    """
-    Infer the correct field mapping and locator role from a layer name.
+    """Infer the correct field mapping and locator role from a layer name.
 
     Matching is done by scanning the layer name against keyword lists
-    defined at module level (SSAP_KEYWORDS, RCL_KEYWORDS, POI_KEYWORDS).
+    defined at module level.
 
     Args:
         layer: Name of the source feature class.
@@ -289,7 +343,7 @@ def _resolve_field_mapping(layer: str) -> tuple[list[str] | None, str | None]:
     checks = [
         (SSAP_KEYWORDS, SSAP_FIELD_MAPPING, "PointAddress"),
         (RCL_KEYWORDS,  RCL_FIELD_MAPPING,  "StreetAddress"),
-        (POI_KEYWORDS,  POI_FIELD_MAPPING,   "POI"),
+        (POI_KEYWORDS,  POI_FIELD_MAPPING,  "POI"),
         (MLGW_KEYWORDS, MLGW_FIELD_MAPPING, "PointAddress"),
     ]
     for keywords, mapping, role in checks:
@@ -299,8 +353,7 @@ def _resolve_field_mapping(layer: str) -> tuple[list[str] | None, str | None]:
 
 
 def create_individual_loc(layer: str, locname: str, version: str) -> None:
-    """
-    Create a new individual locator or rebuild it if it already exists.
+    """Create a new individual locator or rebuild it if it already exists.
 
     The locator role and field mapping are inferred automatically from
     *layer* using keyword matching (see module-level keyword lists).
@@ -330,12 +383,8 @@ def create_individual_loc(layer: str, locname: str, version: str) -> None:
 
     try:
         if loc_path is None:
-            # First run — create the locator from scratch
             loc_path = os.path.join(LOCATOR_DIR, f"{locname}.loc")
-            print(
-                f"Locator '{locname}' not found. "
-                f"Creating at '{loc_path}'..."
-            )
+            print(f"Locator '{locname}' not found. Creating at '{loc_path}'...")
             arcpy.geocoding.CreateLocator(
                 country_code="USA",
                 primary_reference_data=primary_ref_data,
@@ -347,7 +396,6 @@ def create_individual_loc(layer: str, locname: str, version: str) -> None:
             )
             print(f"Created: {loc_path}")
         else:
-            # Subsequent runs — rebuild the existing locator
             print(f"Rebuilding '{locname}'...")
             try:
                 arcpy.geocoding.RebuildAddressLocator(loc_path)
@@ -363,8 +411,7 @@ def create_individual_loc(layer: str, locname: str, version: str) -> None:
 
 
 def create_composite_loc(name: str, input_locs: list[str]) -> None:
-    """
-    Assemble a composite address locator from a list of individual locators.
+    """Assemble a composite address locator from a list of individual locators.
 
     Skips creation silently if the composite already exists. Raises
     ValueError if fewer than two input locators are provided.
@@ -384,7 +431,6 @@ def create_composite_loc(name: str, input_locs: list[str]) -> None:
         print(f"Composite locator already exists — skipping: {composite_path}")
         return
 
-    # Verify all inputs exist before proceeding
     for loc in input_locs:
         if not arcpy.Exists(loc):
             raise FileNotFoundError(f"Missing input locator: {loc}")
@@ -395,15 +441,14 @@ def create_composite_loc(name: str, input_locs: list[str]) -> None:
         for loc in input_locs
     )
 
-    # Build field mapping for the composite
     address_fields = [
         ("Address",      99, 100),
         ("Address2",     99, 100),
         ("Address3",     99, 100),
         ("Neighborhood", 49,  50),
         ("City",         49,  50),
-        ("Subregion",    49,  25),   # displayed as "County"
-        ("Region",       49,  25),   # displayed as "State"
+        ("Subregion",    49,  25),  # displayed as "County"
+        ("Region",       49,  25),  # displayed as "State"
         ("Postal",       19,   5),
         ("PostalExt",    19,   4),
         ("CountryCode",  99,   5),
@@ -444,8 +489,7 @@ def publish_locator(
     sharing: str,
     hosted_folder: str,
 ) -> None:
-    """
-    Stage, upload, and share an address locator to the enterprise portal.
+    """Stage, upload, and share an address locator to the enterprise portal.
 
     Steps performed:
         1. Create a geocode service definition draft (.sddraft).
@@ -465,8 +509,10 @@ def publish_locator(
         hosted_folder: Portal folder to move the item into after publishing.
     """
     sddraft_path = os.path.join(TEMP_DIR, f"{locname}.sddraft")
-    sd_path = os.path.join(TEMP_DIR, f"{locname}.sd")
-    gis = GIS(profile=profile, verify_cert=True)
+    sd_path      = os.path.join(TEMP_DIR, f"{locname}.sd")
+    url          = AGOL_URL if profile == AGOL_PROFILE else PORTAL_URL
+    verify_cert  = profile == AGOL_PROFILE
+    gis          = get_gis(profile=profile, url=url, verify_cert=verify_cert)
 
     try:
         # Step 1 — create service definition draft
@@ -496,7 +542,6 @@ def publish_locator(
         arcpy.server.StageService(sddraft_path, sd_path)
 
         # Step 3 — authenticate arcpy against the portal
-        # print(f"Signing arcpy into portal with profile '{profile}'...")
         arcpy.SignInToPortal(
             portal_url=f"{ENTERPRISE_URL}/portal",
             username="",  # empty string uses the saved profile credentials
@@ -526,7 +571,6 @@ def publish_locator(
 
     # Step 5 — find the published item and apply sharing / folder settings
     try:
-        # print("Waiting for service to appear in portal...")
         item = None
         max_attempts = 5
 
@@ -536,7 +580,6 @@ def publish_locator(
             )
             if results:
                 item = results[0]
-                # print(f"Service found after {attempt} attempt(s).")
                 if len(results) > 1:
                     print(
                         f"Warning: {len(results)} services named '{locname}' found; "
@@ -557,20 +600,15 @@ def publish_locator(
             )
             return
 
-        # Move to target folder
         if hosted_folder and hosted_folder != "root":
             try:
-                # Try to create the folder (fails silently if it already exists)
                 try:
                     gis.content.folders.create(hosted_folder)
                     print(f"Created new folder: '{hosted_folder}'")
                 except Exception:
                     pass  # Folder likely already exists
-                
-                # Move item to the folder (pass folder name as string)
                 item.move(hosted_folder)
                 print(f"Item moved to folder '{hosted_folder}'.")
-                
             except Exception as folder_exc:
                 print(f"Warning: Could not move item to folder: {folder_exc}")
 
@@ -618,7 +656,6 @@ if __name__ == "__main__":
         item_id="3e9f41105b8f44949e58a7d2224e0143",
         prof=PORTAL_PROFILE,
     )
-
 
     print(f"Source files successfully staged. Elapsed: "
           f"{(time.time() - t0) / 60:.2f} min\n")
@@ -698,10 +735,9 @@ if __name__ == "__main__":
         )
 
     create_composite_loc(
-        name="Composite_Distmarkers", 
-        input_locs=dist_marker_locs
-        )
-    
+        name="Composite_Distmarkers",
+        input_locs=dist_marker_locs,
+    )
     publish_locator(
         profile=PORTAL_PROFILE,
         locname="POI_DistanceMarkers",
@@ -716,27 +752,25 @@ if __name__ == "__main__":
     )
 
     # --- MLGW Units locator ---
-
     create_individual_loc(
         layer="MLGW_Units",
         locname="PointAddress_MLGW_Units",
         version="CURRENT_VERSION",
     )
-
     publish_locator(
         profile=PORTAL_PROFILE,
         locname="PointAddress_MLGW_Units",
         locdata=os.path.join(LOCATOR_DIR, "PointAddress_MLGW_Units.loc"),
         desc=(
             "Point address locator that finds addresses that have unit information. "
-            "The reference data was preprocesed via FME and uploaded to Portal, then "
+            "The reference data was preprocessed via FME and uploaded to Portal, then "
             "downloaded to local dirs. Note that only data which matches SC9-1-1 "
-            "address points is loaded"
+            "address points is loaded."
         ),
         batchsize=5000,
         sharing="ORG",
         hosted_folder="Locators",
     )
 
-    print(f"Locator rebuild and pubishing complete. "
+    print(f"Locator rebuild and publishing complete. "
           f"Elapsed: {(time.time() - t0) / 60:.2f} min\n")
