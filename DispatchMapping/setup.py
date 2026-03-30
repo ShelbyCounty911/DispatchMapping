@@ -6,6 +6,7 @@
 
 import sys
 import time
+import threading
 import msvcrt
 import ctypes
 import ctypes.wintypes
@@ -19,6 +20,7 @@ AGOL_PROFILE_NAME = "agol"
 PORTAL_PROFILE_NAME = "portal"
 DEFAULT_AGOL_URL = "https://www.arcgis.com"
 DEFAULT_PORTAL_URL = "https://webportal12-0.int.shelbycounty911.org/portal/home"
+AUTH_TIMEOUT = 30  # Seconds to wait for GIS authentication before giving up
 
 
 # ~~~~~~ Console helpers ~~~~~~ #
@@ -153,6 +155,50 @@ def get_password_masked(prompt="Enter password: "):
     return password
 
 
+# ~~~~~~ Authentication helpers ~~~~~~ #
+
+def _gis_with_timeout(timeout: int = AUTH_TIMEOUT, **gis_kwargs) -> GIS:
+    """Instantiate a GIS object with a timeout to prevent indefinite blocking.
+
+    GIS(profile=...) will hang waiting for interactive input if the profile
+    is missing or expired. Running it in a daemon thread and joining with a
+    timeout ensures the script fails fast in non-interactive or scheduled
+    contexts instead of blocking forever.
+
+    Args:
+        timeout:     Seconds to wait before raising RuntimeError.
+        **gis_kwargs: Keyword arguments forwarded directly to GIS().
+
+    Returns:
+        GIS: An authenticated GIS object.
+
+    Raises:
+        RuntimeError: If authentication times out or raises an exception.
+    """
+    result = {"gis": None, "error": None}
+
+    def _auth():
+        try:
+            result["gis"] = GIS(**gis_kwargs)
+        except Exception as exc:
+            result["error"] = exc
+
+    thread = threading.Thread(target=_auth, daemon=True)
+    thread.start()
+    thread.join(timeout=timeout)
+
+    if thread.is_alive():
+        raise RuntimeError(
+            f"Authentication timed out after {timeout}s. "
+            "The profile may be missing or expired. Re-run this setup script "
+            "to create or refresh the profile."
+        )
+    if result["error"] is not None:
+        raise RuntimeError(f"Authentication failed: {result['error']}")
+
+    return result["gis"]
+
+
 # ~~~~~~ Profile management ~~~~~~ #
 
 def _prompt_for_url(profile):
@@ -195,7 +241,7 @@ def _prompt_for_credentials(profile):
     return url, username, password
 
 
-def validate_profile(profile):
+def validate_profile(profile: str) -> bool:
     """Attempt to connect to ArcGIS using an existing saved profile.
 
     Args:
@@ -205,13 +251,13 @@ def validate_profile(profile):
         bool: True if the connection succeeded, False otherwise.
     """
     try:
-        gis = GIS(profile=profile)
+        gis = _gis_with_timeout(profile=profile)
         if gis.users.me:
             print(f"Successfully connected using profile '{profile}'.")
             return True
         return False
-    except Exception:
-        print(f"Could not connect using profile '{profile}'.")
+    except RuntimeError as exc:
+        print(f"Could not connect using profile '{profile}': {exc}")
         print(
             "Reminder: profiles are saved in the .arcgisprofile file "
             "found at 'C:\\Users\\<User Name>'.\n"
@@ -219,7 +265,7 @@ def validate_profile(profile):
         return False
 
 
-def create_profile(profile):
+def create_profile(profile: str) -> bool:
     """Create and validate an ArcGIS Online or Portal profile.
 
     If a valid saved profile already exists, it is reused. Otherwise,
@@ -239,12 +285,12 @@ def create_profile(profile):
 
     try:
         url, username, password = _prompt_for_credentials(profile)
-    except Exception as e:
-        print(f"Failed to gather credentials for '{profile}': {e}")
+    except Exception as exc:
+        print(f"Failed to gather credentials for '{profile}': {exc}")
         return False
 
     try:
-        gis = GIS(
+        gis = _gis_with_timeout(
             url=url,
             username=username.strip(),
             password=password.strip(),
@@ -260,13 +306,18 @@ def create_profile(profile):
         )
         return False
 
-    except Exception as e:
-        print(f"Failed to validate profile '{profile}': {e}")
+    except RuntimeError as exc:
+        print(f"Failed to validate profile '{profile}': {exc}")
         return False
 
 
 def upgrade_profile_version(profile_path=None):
-    """Remove only old-format managed profiles so arcgis can recreate them correctly."""
+    """Remove only old-format managed profiles so arcgis can recreate them correctly.
+
+    Args:
+        profile_path (str | None): Path to the .arcgisprofile file. Defaults
+                                   to ~/.arcgisprofile if not specified.
+    """
     if profile_path is None:
         profile_path = os.path.expanduser("~/.arcgisprofile")
 
@@ -312,10 +363,8 @@ def main():
     print("Step 1: Validating connectivity...")
     start_time = time.time()
 
-    # Upgrade .arcgisprofile version if needed
     upgrade_profile_version()
 
-    # Create and validate profiles for ArcGIS Online and Portal
     create_profile(AGOL_PROFILE_NAME)
     create_profile(PORTAL_PROFILE_NAME)
 
