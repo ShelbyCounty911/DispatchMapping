@@ -9,16 +9,25 @@ import logging
 import os
 import re
 import time
+import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
-import arcpy
-from arcgis.gis import GIS, SharingLevel
 import traceback
 
+import arcpy
+from arcgis.gis import GIS, SharingLevel
 
-# Critical parameters. Edit as needed
+
+# ---------------------------------------------------------------------------
+# Critical parameters — edit as needed
+# ---------------------------------------------------------------------------
+
 ROOT_DIR = "C:\\Automation\\DispatchMapping"
-PROJ_PATH = "E:\\DispatchMapping" # Different location because of space considerations
-MAX_WORKERS = 8 # For multithreading - adjust as needed
+PROJ_PATH = "E:\\DispatchMapping"  # Different location because of space considerations
+MAX_WORKERS = 8                    # For multithreading - adjust as needed
+AUTH_TIMEOUT = 30                  # Seconds to wait for GIS authentication before giving up
+
+AGOL_URL = "https://www.arcgis.com"
+PORTAL_URL = "https://arcgis.shelbycounty911.org/portal"
 
 # Configure logging to output to the console
 logging.basicConfig(
@@ -28,7 +37,9 @@ logging.basicConfig(
 
 arcpy.env.overwriteOutput = True
 
-# ----------------------------- Configurations --------------------------------#
+# ---------------------------------------------------------------------------
+# Configurations
+# ---------------------------------------------------------------------------
 
 AGOL_PUBLISH_CONFIGS = [
     {
@@ -96,8 +107,63 @@ DESC = (
     "dispatch mapping applications"
 )
 
-# ------------------------------- Functions -----------------------------------#
+# ---------------------------------------------------------------------------
+# Authentication
+# ---------------------------------------------------------------------------
 
+def get_gis(profile: str, url: str, verify_cert: bool = True) -> GIS:
+    """Authenticate to ArcGIS with a timeout to prevent hanging on missing
+    or expired profiles.
+
+    GIS(profile=...) will hang waiting for interactive input if the profile
+    is missing or expired. Running it in a daemon thread and joining with a
+    timeout ensures the script fails fast in non-interactive or scheduled
+    contexts instead of blocking forever.
+
+    Args:
+        profile:     Saved ArcGIS profile name.
+        url:         Portal or AGOL URL.
+        verify_cert: Whether to verify SSL certificates.
+
+    Returns:
+        GIS: An authenticated GIS object.
+
+    Raises:
+        RuntimeError: If authentication times out or fails.
+    """
+    result = {"gis": None, "error": None}
+
+    def _auth():
+        try:
+            result["gis"] = GIS(
+                url=url,
+                profile=profile,
+                verify_cert=verify_cert,
+            )
+        except Exception as exc:
+            result["error"] = exc
+
+    thread = threading.Thread(target=_auth, daemon=True)
+    thread.start()
+    thread.join(timeout=AUTH_TIMEOUT)
+
+    if thread.is_alive():
+        raise RuntimeError(
+            f"Authentication timed out after {AUTH_TIMEOUT}s for profile '{profile}'. "
+            "The profile may be missing or expired. Re-run setup_connections.py "
+            "to create or refresh the profile."
+        )
+    if result["error"] is not None:
+        raise RuntimeError(
+            f"Authentication failed for profile '{profile}': {result['error']}"
+        )
+
+    return result["gis"]
+
+
+# ---------------------------------------------------------------------------
+# Functions
+# ---------------------------------------------------------------------------
 
 def cleanup_local_files(dirpath, filetype, pattern, del_index):
     """Clean up local files in a given directory based on pattern and index."""
@@ -115,7 +181,7 @@ def cleanup_local_files(dirpath, filetype, pattern, del_index):
         reverse=True,
     )
 
-    # Delete files from del_index onward, keeping the most recent ones based on the index
+    # Delete files from del_index onward, keeping the most recent ones
     for file_to_delete in matching_files[del_index:]:
         full_path = os.path.join(dirpath, file_to_delete)
         try:
@@ -128,13 +194,11 @@ def cleanup_local_files(dirpath, filetype, pattern, del_index):
 
 
 def create_vtpk(proj_path, proj_name, map_index, vtpkname):
-    """
-    Recreate a vector tile package from an ArcGIS Pro project map.
+    """Recreate a vector tile package from an ArcGIS Pro project map.
 
     NOTE: arcpy is not thread-safe. This function must always be called
     sequentially, never inside a thread pool.
     """
-    # Static parameters for tile caching - adjust as needed
     date_time = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
     aprx_path = os.path.join(proj_path, proj_name)
     vtpk_folder = os.path.join(proj_path, "VectorTilePackages")
@@ -143,14 +207,15 @@ def create_vtpk(proj_path, proj_name, map_index, vtpkname):
     proj_map = project.listMaps()[map_index]
     new_vtpk = os.path.join(vtpk_folder, f"{vtpkname}_{date_time}.vtpk")
 
-    # Create the tile index feature class from the map's layers. Required for "INDEXED" tile structure.
+    # Create the tile index feature class from the map's layers.
+    # Required for "INDEXED" tile structure.
     arcpy.CreateVectorTileIndex_management(
         in_map=proj_map,
         service_type="ONLINE",
         out_featureclass=tile_index,
     )
 
-    try: # Create the vtpk with the specified parameters and the generated tile index.
+    try:
         arcpy.CreateVectorTilePackage_management(
             in_map=proj_map,
             output_file=new_vtpk,
@@ -172,8 +237,7 @@ def create_vtpk(proj_path, proj_name, map_index, vtpkname):
 
 
 def replace_service_with_retry(gis, service_id, itemid, name, max_attempts=10, base_wait=15):
-    """
-    Attempt replace_service up to max_attempts times with exponential backoff.
+    """Attempt replace_service up to max_attempts times with exponential backoff.
 
     The ArcGIS Online replace_service endpoint occasionally returns Error Code 0
     (a transient server-side failure) even when the new service is fully ready.
@@ -207,7 +271,7 @@ def replace_service_with_retry(gis, service_id, itemid, name, max_attempts=10, b
             if attempt < max_attempts:
                 print(f"  Waiting {wait}s before retry...")
                 time.sleep(wait)
-                wait *= 2  # Exponential backoff: 15s, 30s, 60s, 120s
+                wait *= 2  # Exponential backoff: 15s, 30s, 60s, 120s...
 
     print(f"ERROR: replace_service failed for '{name}' after {max_attempts} attempts.")
     return False
@@ -217,16 +281,18 @@ def publish_vtpk(itemid, name, description, gis):
     """Publish and replace existing hosted tile layers to preserve ItemIDs.
 
     Args:
-        itemid (str): The existing portal item ID to replace, or empty string
-                      for a fresh publish.
-        name (str): The VTPK name used to locate the local file and title the item.
+        itemid (str):      The existing portal item ID to replace, or empty
+                           string for a fresh publish.
+        name (str):        The VTPK name used to locate the local file and
+                           title the item.
         description (str): Description text for the published item.
-        gis (GIS): An already-authenticated GIS object. Must be instantiated on
-                   the main thread before being passed here. The arcgis profile
-                   system is not thread-safe and will corrupt the profile file if
-                   GIS() is called from within a thread pool worker.
+        gis (GIS):         An already-authenticated GIS object. Must be
+                           instantiated on the main thread before being passed
+                           here. The arcgis profile system is not thread-safe
+                           and will corrupt the profile file if GIS() is called
+                           from within a thread pool worker.
     """
-    try: # Search for the local VTPK file matching the given name pattern
+    try:
         date_time = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
         dirpath = os.path.join(PROJ_PATH, "VectorTilePackages")
 
@@ -243,7 +309,6 @@ def publish_vtpk(itemid, name, description, gis):
         full_vtpk_path = os.path.join(dirpath, matching_file[0])
         desired_title = f"Basemap_{name}"
 
-        # Set vptk properties
         item_properties = {
             "title": f"Basemap_{name}_{date_time}",
             "tags": "VTPK",
@@ -262,7 +327,6 @@ def publish_vtpk(itemid, name, description, gis):
             else existing_folder
         )
 
-        # Create the vtpk
         vtpk_item = folder.add(item_properties, full_vtpk_path)
         if not vtpk_item:
             print(f"ERROR: Could not upload '{full_vtpk_path}'")
@@ -280,7 +344,7 @@ def publish_vtpk(itemid, name, description, gis):
         if vtpk_service_item is None:
             print(f"ERROR: publish() returned None for '{name}'. Aborting.")
             return None
-        vtpk_item.update({"title": desired_title}) # Update the name
+        vtpk_item.update({"title": desired_title})
 
         # Wait for the service to be fully ready before replacing
         service_id = vtpk_service_item.id
@@ -288,7 +352,6 @@ def publish_vtpk(itemid, name, description, gis):
         wait_interval = 10
         service_ready = False
 
-        # Logic for retries to allow time for the service to be fully initialized before replacement.
         for attempt in range(max_wait_attempts):
             try:
                 service_item = gis.content.get(service_id)
@@ -308,7 +371,6 @@ def publish_vtpk(itemid, name, description, gis):
                 f"after {max_wait_attempts * wait_interval} seconds. Proceeding anyway."
             )
 
-        # Replace existing item, or finalise the fresh publish
         if itemid:
             search_results = gis.content.search(query=f"id:{itemid}", max_items=1)
             if search_results:
@@ -356,8 +418,8 @@ def publish_vtpk(itemid, name, description, gis):
                 print(f"ItemID '{itemid}' not found. Leaving new item as is.")
                 print("WARNING: Apps that depend on static ItemIDs may break.")
         else:
-            # No itemid - fresh publish path
-            try: # Update name and share with ORG
+            # No itemid — fresh publish path
+            try:
                 vtpk_service_item.update({"title": desired_title})
                 vtpk_service_item.sharing.sharing_level = SharingLevel.ORG
                 vtpk_item.sharing.sharing_level = SharingLevel.ORG
@@ -388,12 +450,12 @@ def hosted_file_cleanup(layer_type, gis, protected_ids=frozenset()):
     replaced in-place and must not be removed.
 
     Args:
-        layer_type (str):       The item type to target (e.g. 'Vector Tile Package').
-        gis (GIS):              An already-authenticated GIS object. Must be
-                                instantiated on the main thread. See publish_vtpk
-                                docstring for details.
-        protected_ids (set):    Item IDs to preserve. Only meaningful for service
-                                types; ignored for package types.
+        layer_type (str):    The item type to target (e.g. 'Vector Tile Package').
+        gis (GIS):           An already-authenticated GIS object. Must be
+                             instantiated on the main thread. See publish_vtpk
+                             docstring for details.
+        protected_ids (set): Item IDs to preserve. Only meaningful for service
+                             types; ignored for package types.
     """
     results = gis.content.search(query="*", item_type=layer_type, max_items=100)
 
@@ -424,9 +486,10 @@ def _publish_task(cfg, description, gis_map):
     """Worker wrapper for publish_vtpk, used by the thread pool.
 
     Args:
-        cfg (dict): A VTPK config entry with 'itemid', 'vtpkname', and 'prof' keys.
-        description (str): Description text forwarded to publish_vtpk.
-        gis_map (dict): Map of profile name -> authenticated GIS object.
+        cfg (dict):      A VTPK config entry with 'itemid', 'vtpkname',
+                         and 'prof' keys.
+        description str: Description text forwarded to publish_vtpk.
+        gis_map (dict):  Map of profile name -> authenticated GIS object.
     """
     gis = gis_map[cfg["prof"]]
     publish_vtpk(
@@ -450,8 +513,7 @@ def _cleanup_task(args):
 
 
 def run_with_thread_pool(tasks, worker_fn, label):
-    """
-    Submit a list of tasks to a ThreadPoolExecutor and surface any errors.
+    """Submit a list of tasks to a ThreadPoolExecutor and surface any errors.
 
     Args:
         tasks:     Iterable of task arguments passed individually to worker_fn.
@@ -468,12 +530,12 @@ def run_with_thread_pool(tasks, worker_fn, label):
                 print(f"[{label}] Task failed: {exc}")
 
 
-# ---------------------------------- Main ------------------------------------#
-
+# ---------------------------------------------------------------------------
+# Main
+# ---------------------------------------------------------------------------
 
 def main():
-    """
-    Orchestrate the full VTPK rebuild pipeline.
+    """Orchestrate the full VTPK rebuild pipeline.
 
     Execution order
     ---------------
@@ -502,46 +564,51 @@ def main():
     # GIS objects must be created sequentially on the main thread.
     # They are passed into all thread pool workers to avoid profile corruption.
     print("Authenticating profiles (main thread)...")
-    # Note: set verify_cert=False only for internal portals with self-signed certs
     gis_map = {
-        "agol": GIS(profile="agol", verify_cert=True),
-        "portal": GIS(profile="portal", verify_cert=False),
+        "agol": get_gis(
+            profile="agol",
+            url=AGOL_URL,
+            verify_cert=True,
+        ),
+        "portal": get_gis(
+            profile="portal",
+            url=PORTAL_URL,
+            verify_cert=False,  # Internal portal uses a self-signed cert
+        ),
     }
     print("Authentication successful.\n")
-
-
 
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~ Step 1: Build ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~#
     # arcpy is not thread-safe, so creation must remain sequential.
     print("Building vector tile packages (sequential)...")
     start_time = time.time()
 
-    # vtpk_path = os.path.join(PROJ_PATH, "VectorTilePackages")
+    vtpk_path = os.path.join(PROJ_PATH, "VectorTilePackages")
 
-    # for cfg in AGOL_PUBLISH_CONFIGS:
-    #     create_vtpk(
-    #         proj_path=PROJ_PATH,
-    #         proj_name="Dispatch Map.aprx",
-    #         map_index=cfg["map_index"],
-    #         vtpkname=cfg["vtpkname"],
-    #     )
-    #     cleanup_local_files(
-    #         dirpath=vtpk_path,
-    #         filetype=".vtpk",
-    #         pattern=cfg["vtpkname"],
-    #         del_index=1,
-    #     )
+    for cfg in AGOL_PUBLISH_CONFIGS:
+        create_vtpk(
+            proj_path=PROJ_PATH,
+            proj_name="Dispatch Map.aprx",
+            map_index=cfg["map_index"],
+            vtpkname=cfg["vtpkname"],
+        )
+        cleanup_local_files(
+            dirpath=vtpk_path,
+            filetype=".vtpk",
+            pattern=cfg["vtpkname"],
+            del_index=1,
+        )
 
     print(f"Time lapsed: {(time.time() - start_time) / 60:.2f} minutes.\n")
 
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~ Step 2: Publish ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~#
-    # Publish tasks without multi-threading. The server can get overloaded
-    # if too many publish requests are made at once, causing some to fail.
-    print(f"Publishing VTPKs...")
+    # Publish tasks run sequentially. The server can get overloaded if too
+    # many publish requests are made at once, causing some to fail.
+    print("Publishing VTPKs...")
     start_time = time.time()
-    
-    # for cfg in AGOL_PUBLISH_CONFIGS:
-    #     _publish_task(cfg, DESC, gis_map)
+
+    for cfg in AGOL_PUBLISH_CONFIGS:
+        _publish_task(cfg, DESC, gis_map)
 
     for cfg in PORTAL_PUBLISH_CONFIGS:
         _publish_task(cfg, DESC, gis_map)
@@ -558,7 +625,8 @@ def main():
             prof,
             layer_type,
             gis_map[prof],
-            # Protect stable service IDs for service types; packages need no protection.
+            # Protect stable service IDs for service types;
+            # packages need no protection.
             _STABLE_SERVICE_IDS[prof] if layer_type == "Vector Tile Layer" else frozenset(),
         )
         for prof, layer_type in CLEANUP_CONFIGS
