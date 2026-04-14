@@ -693,35 +693,35 @@ if __name__ == "__main__":
         hosted_folder="Locators",
     )
 
-    # --- Standalone batch locators ---
-    create_individual_loc(
-        layer=RCL_LAYER_NAME,
-        locname="StreetAddress_Standalone",
-        version="CURRENT_VERSION",
-    )
-    create_individual_loc(
-        layer=SSAP_LAYER_NAME,
-        locname="PointAddress_Standalone",
-        version="CURRENT_VERSION",
-    )
-    publish_locator(
-        profile=PORTAL_PROFILE,
-        locname="StreetAddress_Standalone",
-        locdata=os.path.join(LOCATOR_DIR, "StreetAddress_Standalone.loc"),
-        desc="Streets-only locator for use in batch geocoding.",
-        batchsize=5000,
-        sharing="ORG",
-        hosted_folder="Locators",
-    )
-    publish_locator(
-        profile=PORTAL_PROFILE,
-        locname="PointAddress_Standalone",
-        locdata=os.path.join(LOCATOR_DIR, "PointAddress_Standalone.loc"),
-        desc="Address-only locator for use in batch geocoding.",
-        batchsize=5000,
-        sharing="ORG",
-        hosted_folder="Locators",
-    )
+    # # --- Standalone batch locators ---
+    # create_individual_loc(
+    #     layer=RCL_LAYER_NAME,
+    #     locname="StreetAddress_Standalone",
+    #     version="CURRENT_VERSION",
+    # )
+    # create_individual_loc(
+    #     layer=SSAP_LAYER_NAME,
+    #     locname="PointAddress_Standalone",
+    #     version="CURRENT_VERSION",
+    # )
+    # publish_locator(
+    #     profile=PORTAL_PROFILE,
+    #     locname="StreetAddress_Standalone",
+    #     locdata=os.path.join(LOCATOR_DIR, "StreetAddress_Standalone.loc"),
+    #     desc="Streets-only locator for use in batch geocoding.",
+    #     batchsize=5000,
+    #     sharing="ORG",
+    #     hosted_folder="Locators",
+    # )
+    # publish_locator(
+    #     profile=PORTAL_PROFILE,
+    #     locname="PointAddress_Standalone",
+    #     locdata=os.path.join(LOCATOR_DIR, "PointAddress_Standalone.loc"),
+    #     desc="Address-only locator for use in batch geocoding.",
+    #     batchsize=5000,
+    #     sharing="ORG",
+    #     hosted_folder="Locators",
+    # )
 
     # --- Distance marker and other POI locators ---
     dist_marker_locs = [
