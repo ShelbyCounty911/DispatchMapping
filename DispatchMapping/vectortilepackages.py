@@ -45,19 +45,19 @@ AGOL_PUBLISH_CONFIGS = [
     {
         "vtpkname": "WithoutImagery",
         "map_index": 0,
-        "itemid": "719e1a2a399d45f6b80b2f2fe929237d",
+        "itemid": "83e53d1924b34a63a3d99752e6c297ff",
         "prof": "agol",
     },
     {
         "vtpkname": "WithImagery",
         "map_index": 1,
-        "itemid": "fdb1b8af509445c69c58cdd7520e73fe",
+        "itemid": "7980f41ad89442129a2f1c1e29a980b8",
         "prof": "agol",
     },
     {
         "vtpkname": "RapidSOS_Style",
         "map_index": 2,
-        "itemid": "6f5fd62e989d4533a50be0db5cc4a03c",
+        "itemid": "4e4e5af53c1c415bb0b20f79c592993a",
         "prof": "agol",
     },
 ]
@@ -65,12 +65,12 @@ AGOL_PUBLISH_CONFIGS = [
 # Portal-only publishes run after the main VTPK loop
 PORTAL_PUBLISH_CONFIGS = [
     {
-        "itemid": "83e0c5a2893743e984c9d72d4a939630",
+        "itemid": "354ba12331c24227afc4577d3de2498e",
         "vtpkname": "RapidSOS_Style",
         "prof": "portal",
     },
     {
-        "itemid": "3fb9db41ec2c45f3b0df32c2ccc78519",
+        "itemid": "1ccc46285df14be3be2468ecf67c0feb",
         "vtpkname": "WithImagery",
         "prof": "portal",
     },
@@ -375,13 +375,13 @@ def publish_vtpk(itemid, name, description, gis):
             search_results = gis.content.search(query=f"id:{itemid}", max_items=1)
             if search_results:
                 # AGOL holds an internal lock on a service item for roughly
-                # 90-120 seconds after a previous replace_service completes.
+                # 60-120 seconds after a previous replace_service completes.
                 # This lock is not reflected in item.status() - the item reports
                 # 'completed' immediately - so there is no way to poll for it.
                 # A flat pre-sleep is the most reliable workaround: it ensures
                 # the lock has cleared before the first replace attempt, avoiding
                 # wasted retries against a server that will reject us regardless.
-                pre_replace_wait = 120
+                pre_replace_wait = 60
                 print(f"Waiting {pre_replace_wait}s for AGOL lock to clear on '{name}'...")
                 time.sleep(pre_replace_wait)
 
@@ -410,7 +410,7 @@ def publish_vtpk(itemid, name, description, gis):
 
                     print(
                         f"Successfully published "
-                        f"'RadiusBasemap_{name}_{date_time}' in {gis.url}"
+                        f"'Basemap_{name}_{date_time}' in {gis.url}"
                     )
                 # If all retries failed, the temp service is left in place and
                 # the error has already been printed by replace_service_with_retry.
