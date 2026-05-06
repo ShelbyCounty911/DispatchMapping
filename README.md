@@ -533,7 +533,7 @@ https://github.com/ShelbyCounty911/DispatchMapping
 
 ## License
 
-[Add your license here]
+N/A. For internal use only.
 
 ---
 
