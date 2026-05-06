@@ -12,6 +12,7 @@ import time
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import traceback
+import requests
 
 import arcpy
 from arcgis.gis import GIS, SharingLevel
@@ -88,10 +89,11 @@ _STABLE_SERVICE_IDS: dict[str, frozenset] = {
     for prof in ("agol", "portal")
 }
 
-# (prof, layer_type) — one entry per item type per profile to clean up.
-# Vector Tile Packages are deleted unconditionally (all are transient upload
-# artifacts). Vector Tile Layer services are deleted except for the stable
-# ItemIDs listed in _STABLE_SERVICE_IDS.
+# (prof, layer_type) — drives which (profile, type) combinations cleanup
+# walks. The actual decision of *which items to delete* lives in
+# _CLEANUP_TARGETS, which is derived from the publish configs below so
+# that cleanup is additive: only items matching a configured pattern are
+# eligible for deletion. Anything unrelated is safe by default.
 CLEANUP_CONFIGS = [
     ("agol",   "Vector Tile Package"),
     ("agol",   "Vector Tile Layer"),
@@ -106,6 +108,79 @@ DESC = (
     "This basemap is intended to be used as a background for "
     "dispatch mapping applications"
 )
+
+
+# ---------------------------------------------------------------------------
+# Cleanup target derivation
+# ---------------------------------------------------------------------------
+
+def _build_cleanup_targets(
+    *config_lists: list[dict],
+) -> dict[str, dict[str, list[dict]]]:
+    """Derive cleanup match patterns from the publish configs.
+
+    For each (prof, vtpkname) pair, register two patterns:
+      - Vector Tile Package items: match on filename '<vtpkname>.vtpk'
+        (item.name on a published VTPK is its source filename)
+      - Vector Tile Layer items: match on title prefix
+        'Basemap_<vtpkname>_' which catches transient staging titles
+        like 'Basemap_WithImagery_20260506121530'.
+
+    The protected production items (whose desired_title is exactly
+    'Basemap_<vtpkname>' with no trailing underscore) do not match the
+    title_prefix pattern, so they're naturally excluded. They're also
+    filtered out explicitly via _STABLE_SERVICE_IDS as belt-and-suspenders.
+    """
+    targets: dict[str, dict[str, list[dict]]] = {}
+    seen: set[tuple[str, str]] = set()
+
+    for cfg_list in config_lists:
+        for cfg in cfg_list:
+            key = (cfg["prof"], cfg["vtpkname"])
+            if key in seen:
+                continue
+            seen.add(key)
+
+            prof_targets = targets.setdefault(cfg["prof"], {
+                "Vector Tile Package": [],
+                "Vector Tile Layer":   [],
+            })
+            prof_targets["Vector Tile Package"].append(
+                {"match": "name", "value": f"{cfg['vtpkname']}.vtpk"}
+            )
+            prof_targets["Vector Tile Layer"].append(
+                {"match": "title_prefix", "value": f"Basemap_{cfg['vtpkname']}_"}
+            )
+
+    return targets
+
+
+_CLEANUP_TARGETS = _build_cleanup_targets(
+    AGOL_PUBLISH_CONFIGS, PORTAL_PUBLISH_CONFIGS,
+)
+
+
+def _item_matches_targets(item, patterns: list[dict]) -> bool:
+    """Return True if an item matches any of the configured cleanup patterns.
+
+    Match kinds:
+      - 'name':         item.name equals the configured value exactly
+      - 'title_prefix': item.title starts with the configured value
+    """
+    item_name  = getattr(item, "name", None)  or ""
+    item_title = getattr(item, "title", None) or ""
+
+    for pattern in patterns:
+        match_kind = pattern["match"]
+        value      = pattern["value"]
+
+        if match_kind == "name" and item_name == value:
+            return True
+        if match_kind == "title_prefix" and item_title.startswith(value):
+            return True
+
+    return False
+
 
 # ---------------------------------------------------------------------------
 # Authentication
@@ -198,14 +273,19 @@ def create_vtpk(proj_path, proj_name, map_index, vtpkname):
 
     NOTE: arcpy is not thread-safe. This function must always be called
     sequentially, never inside a thread pool.
+
+    The VTPK filename is intentionally NOT timestamped. The published
+    AGOL service inherits its name from the filename, and webmaps embed
+    the resulting service URL in their JSON. A stable filename gives
+    a stable URL, which is what dependent webmaps need to keep working
+    across rebuilds.
     """
-    date_time = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
     aprx_path = os.path.join(proj_path, proj_name)
     vtpk_folder = os.path.join(proj_path, "VectorTilePackages")
     tile_index = os.path.join(vtpk_folder, "VTPK_Data.gdb", "VTPK_Index")
     project = arcpy.mp.ArcGISProject(str(aprx_path))
     proj_map = project.listMaps()[map_index]
-    new_vtpk = os.path.join(vtpk_folder, f"{vtpkname}_{date_time}.vtpk")
+    new_vtpk = os.path.join(vtpk_folder, f"{vtpkname}.vtpk")
 
     # Create the tile index feature class from the map's layers.
     # Required for "INDEXED" tile structure.
@@ -236,6 +316,69 @@ def create_vtpk(proj_path, proj_name, map_index, vtpkname):
     return new_vtpk
 
 
+def replace_service_via_rest(gis, to_replace_id, replacement_id):
+    """Call the AGOL/Portal /replaceService REST endpoint directly.
+
+    The Python SDK's gis.content.replace_service() does not expose the
+    'replacedServiceName' parameter. When omitted, AGOL archives the
+    production service by appending a timestamp to its name, which mutates
+    the URL on the production item. Webmaps that embed that URL (vector
+    tile basemap styleUrls, in particular) then break on every run.
+
+    Calling the REST endpoint directly with an explicit replacedServiceName
+    of "" suppresses the timestamp-archive behavior, leaving the production
+    item's URL stable across runs.
+
+    Token retrieval (gis.session.auth.token) and session URL (gis.url) are
+    public, documented attributes of the GIS object — no use of private
+    SDK internals.
+
+    Args:
+        gis (GIS):              Authenticated GIS object.
+        to_replace_id (str):    REST 'toReplaceItemId' — the production item
+                                whose content is being updated.
+        replacement_id (str):   REST 'replacementItemId' — the staging item
+                                providing the new content. Consumed by AGOL
+                                on success.
+
+    Returns:
+        dict: The parsed JSON response from the REST endpoint.
+
+    Raises:
+        RuntimeError: If the HTTP call fails or the JSON response indicates
+                      an error.
+    """
+    token = gis.session.auth.token
+    username = gis.users.me.username
+    endpoint = f"{gis.url}/sharing/rest/content/users/{username}/replaceService"
+
+    payload = {
+        "toReplaceItemId":     to_replace_id,
+        "replacementItemId":   replacement_id,
+        "replacedServiceName": "",
+        "replaceMetadata":     "false",
+        "createNewItem":       "false",
+        "f":                   "json",
+        "token":               token,
+    }
+
+    resp = requests.post(endpoint, data=payload, timeout=60)
+    resp.raise_for_status()
+    body = resp.json()
+
+    # AGOL returns 200 OK with an embedded error object on logical failures.
+    if "error" in body:
+        err = body["error"]
+        raise RuntimeError(
+            f"replaceService returned error: code={err.get('code')} "
+            f"message={err.get('message')!r} details={err.get('details')!r}"
+        )
+    if not body.get("success", False):
+        raise RuntimeError(f"replaceService returned non-success body: {body!r}")
+
+    return body
+
+
 def replace_service_with_retry(gis, service_id, itemid, name, max_attempts=10, base_wait=15):
     """Attempt replace_service up to max_attempts times with exponential backoff.
 
@@ -243,10 +386,14 @@ def replace_service_with_retry(gis, service_id, itemid, name, max_attempts=10, b
     (a transient server-side failure) even when the new service is fully ready.
     Retrying with a short sleep resolves this in practice.
 
+    Calls the REST endpoint directly via replace_service_via_rest rather than
+    through gis.content.replace_service(), so that replacedServiceName="" can
+    be passed and the production service URL stays stable across runs.
+
     Args:
         gis (GIS):          Authenticated GIS object.
-        service_id (str):   Item ID of the newly published (temporary) service.
-        itemid (str):       Item ID of the stable existing service to preserve.
+        service_id (str):   Item ID of the newly published (staging) service.
+        itemid (str):       Item ID of the stable production service to preserve.
         name (str):         Human-readable VTPK name, used in log messages.
         max_attempts (int): Total number of tries before giving up.
         base_wait (int):    Seconds to wait before the first retry; doubles each attempt.
@@ -257,10 +404,10 @@ def replace_service_with_retry(gis, service_id, itemid, name, max_attempts=10, b
     wait = base_wait
     for attempt in range(1, max_attempts + 1):
         try:
-            gis.content.replace_service(
-                replace_item=service_id,
-                new_item=itemid,
-                replace_metadata=False,
+            replace_service_via_rest(
+                gis=gis,
+                to_replace_id=itemid,
+                replacement_id=service_id,
             )
             print(f"replace_service succeeded for '{name}' on attempt {attempt}.")
             return True
@@ -296,17 +443,17 @@ def publish_vtpk(itemid, name, description, gis):
         date_time = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
         dirpath = os.path.join(PROJ_PATH, "VectorTilePackages")
 
-        vtpk_files = [f for f in os.listdir(dirpath) if f.endswith(".vtpk")]
-        matching_file = [f for f in vtpk_files if name in f]
+        # The VTPK filename is intentionally not timestamped (see create_vtpk).
+        # AGOL derives the published service name from this filename, and
+        # webmaps embed the resulting URL in their JSON; a stable filename
+        # produces a stable URL.
+        expected_filename = f"{name}.vtpk"
+        full_vtpk_path = os.path.join(dirpath, expected_filename)
 
-        if len(matching_file) != 1:
-            print(
-                f"Error: Expecting exactly ONE vector tile package matching "
-                f"'{name}' in {dirpath}. Got {len(matching_file)} instead."
-            )
+        if not os.path.isfile(full_vtpk_path):
+            print(f"Error: Expected VTPK file not found: {full_vtpk_path}")
             return None
 
-        full_vtpk_path = os.path.join(dirpath, matching_file[0])
         desired_title = f"Basemap_{name}"
 
         item_properties = {
@@ -337,8 +484,8 @@ def publish_vtpk(itemid, name, description, gis):
             vtpk_item.result() if hasattr(vtpk_item, "result") else vtpk_item
         )
 
-        # Publish with timestamped name to avoid service name conflicts,
-        # then rename the source VTPK item immediately after
+        # Publish. The service name is derived from the VTPK filename, which
+        # is stable across runs by design — see create_vtpk.
         vtpk_service_item = vtpk_item.publish()
 
         if vtpk_service_item is None:
@@ -439,25 +586,39 @@ def publish_vtpk(itemid, name, description, gis):
         return None
 
 
-def hosted_file_cleanup(layer_type, gis, protected_ids=frozenset()):
-    """Delete hosted items of a given type from ArcGIS Online / Portal.
+def hosted_file_cleanup(layer_type, gis, targets, protected_ids=frozenset()):
+    """Delete hosted items matching configured cleanup patterns.
 
-    For "Vector Tile Package" items every result is deleted — they are all
-    transient upload artifacts and none should be kept after publishing.
+    Only items whose name or title matches one of the supplied target
+    patterns are eligible for deletion. Items in protected_ids are
+    skipped even if they would otherwise match — those are the stable
+    production services that apps reference by fixed ItemID.
 
-    For "Vector Tile Layer" (service) items, any item whose ID appears in
-    protected_ids is skipped. Those are the stable services whose content was
-    replaced in-place and must not be removed.
+    This is an additive cleanup model: anything not explicitly named in
+    the publish configs is left alone, so accidental deletion of unrelated
+    layers in the same AGOL/Portal account is not possible.
 
     Args:
         layer_type (str):    The item type to target (e.g. 'Vector Tile Package').
         gis (GIS):           An already-authenticated GIS object. Must be
                              instantiated on the main thread. See publish_vtpk
                              docstring for details.
-        protected_ids (set): Item IDs to preserve. Only meaningful for service
-                             types; ignored for package types.
+        targets (list[dict]): Pattern list from _CLEANUP_TARGETS for this
+                              (profile, layer_type). Empty list = no-op.
+        protected_ids (set):  Item IDs to preserve regardless of pattern match.
     """
-    results = gis.content.search(query="*", item_type=layer_type, max_items=100)
+    if not targets:
+        print(f"No cleanup targets configured for '{layer_type}'. Skipping.")
+        return
+
+    # Restrict to items owned by the current user. An owner-scoped query is
+    # more predictable than a wildcard '*' across AGOL/Portal versions.
+    username = gis.users.me.username
+    results = gis.content.search(
+        query=f"owner:{username}",
+        item_type=layer_type,
+        max_items=500,
+    )
 
     if not results:
         print(f"No items found of type '{layer_type}'.")
@@ -466,8 +627,15 @@ def hosted_file_cleanup(layer_type, gis, protected_ids=frozenset()):
     for item in results:
         # Skip stable services that apps depend on via their fixed ItemID.
         if item.id in protected_ids:
-            print(f"Skipping stable service: {item.title} ({item.id})")
+            print(f"Skipping protected item: {item.title} ({item.id})")
             continue
+
+        # Only touch items that match the configured cleanup patterns.
+        # Anything else (manual uploads, unrelated layers, future additions
+        # not yet wired into the publish configs) is left alone by default.
+        if not _item_matches_targets(item, targets):
+            continue
+
         try:
             # Re-fetch by ID before deleting. publish_vtpk may have already
             # deleted this item inline (e.g. the temp service after a successful
@@ -477,7 +645,7 @@ def hosted_file_cleanup(layer_type, gis, protected_ids=frozenset()):
                 print(f"Skipping already-deleted item: {item.title}")
                 continue
             live_item.delete(permanent=True)
-            print(f"Deleted old item: {item.title}")
+            print(f"Deleted: {item.title} ({item.type})")
         except Exception as exc:
             print(f"Error deleting item {item.title}: {exc}")
 
@@ -505,11 +673,16 @@ def _cleanup_task(args):
     """Worker wrapper for hosted_file_cleanup, used by the thread pool.
 
     Args:
-        args (tuple): (prof, layer_type, gis, protected_ids)
+        args (tuple): (prof, layer_type, gis, targets, protected_ids)
     """
-    prof, layer_type, gis, protected_ids = args
-    hosted_file_cleanup(layer_type=layer_type, gis=gis, protected_ids=protected_ids)
-    return layer_type
+    prof, layer_type, gis, targets, protected_ids = args
+    hosted_file_cleanup(
+        layer_type=layer_type,
+        gis=gis,
+        targets=targets,
+        protected_ids=protected_ids,
+    )
+    return f"{prof}/{layer_type}"
 
 
 def run_with_thread_pool(tasks, worker_fn, label):
@@ -554,10 +727,10 @@ def main():
         the portal-only items.
 
     Step 3 - Remote cleanup phase (parallel, network-bound):
-        Delete all Vector Tile Package items (transient upload artifacts) and
-        any orphaned Vector Tile Layer service items from AGOL / Portal
-        concurrently. Stable service ItemIDs defined in the publish configs
-        are always preserved.
+        Walk each (profile, layer_type) combination concurrently, deleting
+        only items that match the cleanup patterns derived from the publish
+        configs (see _CLEANUP_TARGETS). Stable production ItemIDs are
+        always preserved.
     """
 
     # ~~~~~~~~~~~~~~~~~~~~~~~ Step 0: Authenticate ~~~~~~~~~~~~~~~~~~~~~~~~~~~#
@@ -616,7 +789,9 @@ def main():
     print(f"Time lapsed: {(time.time() - start_time) / 60:.2f} minutes.\n")
 
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~ Step 3: Cleanup ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~#
-    # GIS objects are injected from gis_map - never instantiated inside workers.
+    # Cleanup is additive: items are only deleted if they match a pattern
+    # derived from the publish configs (see _CLEANUP_TARGETS). Unrelated
+    # items in the same AGOL/Portal account are left untouched.
     print(f"Cleaning up old remote files (up to {MAX_WORKERS} threads)...")
     start_time = time.time()
 
@@ -625,6 +800,7 @@ def main():
             prof,
             layer_type,
             gis_map[prof],
+            _CLEANUP_TARGETS.get(prof, {}).get(layer_type, []),
             # Protect stable service IDs for service types;
             # packages need no protection.
             _STABLE_SERVICE_IDS[prof] if layer_type == "Vector Tile Layer" else frozenset(),
