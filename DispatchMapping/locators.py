@@ -14,9 +14,9 @@ import time
 root_dir = 'C:\\Automation\\DispatchMapping'
 agol_profile_name = 'agol'
 portal_profile_name = 'portal'
-rcl_re_values = ['rcl', 'road', 'centerline']
-ssap_re_values = ['ssap', 'address', 'structure']
-poi_re_values = ['poi', 'point_of_interest', "marker", "mrk"]
+# rcl_re_values = ['rcl', 'road', 'centerline']
+# ssap_re_values = ['ssap', 'address', 'structure']
+# poi_re_values = ['poi', 'point_of_interest', "marker", "mrk"]
 ssap_field_mapping = ['PointAddress.FEATURE_ID AddressPoints.OBJECTID',
                       'PointAddress.HOUSE_NUMBER AddressPoints.stnum',
                       'PointAddress.STREET_PREFIX_DIR AddressPoints.predir',
@@ -52,7 +52,7 @@ rcl_field_mapping = ['StreetAddress.FEATURE_ID RoadCenterlines.OBJECTID',
                      'StreetAddress.REGION_ABBR_RIGHT RoadCenterlines.state_r',
                      'StreetAddress.POSTAL_LEFT RoadCenterlines.zip_l',
                      'StreetAddress.POSTAL_RIGHT RoadCenterlines.zip_r']
-poi_field_mapping = ['POI.PLACE_NAME DistanceMarkers.gcLabel4']
+# poi_field_mapping = ['POI.PLACE_NAME DistanceMarkers.gcLabel1']
 
 # Optional/default parameters. Edit as needed
 enterprise_url = 'https://arcgis.shelbycounty911.org'
@@ -165,47 +165,52 @@ def get_local_locator(dpath, locname):
     return loc_full_path, loz_full_path # return both paths
 
 
-def create_individual_loc(layer, locname, version):
+def create_individual_loc(
+        layer, 
+        locname, 
+        field_mapping, 
+        locrole, 
+        version = "CURRENT_VERSION"
+        ):
     """Create or rebuild a local locator."""
 
     # Set local locator location and data.
     local_gdb_name = "LocatorData.gdb"
-    loc_data = os.path.join(root_dir, "Locators\\Data", local_gdb_name, layer)
+    locdata = os.path.join(root_dir, "Locators\\Data", local_gdb_name, layer)
     loc_dir = os.path.join(root_dir, "Locators")
     loc, _ = get_local_locator(dpath=loc_dir, locname=locname)
 
-    # Fetch field mapping and their respective roles
-    # Then set up the primary reference table according to the role
-    ssap_re_pattern = r'(' + '|'.join(ssap_re_values) + r')'
-    rcl_re_pattern = r'(' + '|'.join(rcl_re_values) + r')'
-    poi_re_pattern = r'(' + '|'.join(poi_re_values) + r')'
+    # # Fetch field mapping and their respective roles
+    # # Then set up the primary reference table according to the role
+    # ssap_re_pattern = r'(' + '|'.join(ssap_re_values) + r')'
+    # rcl_re_pattern = r'(' + '|'.join(rcl_re_values) + r')'
+    # poi_re_pattern = r'(' + '|'.join(poi_re_values) + r')'
 
-    # Use RegEx to automatically match the incoming layer name
-    if re.search(pattern=ssap_re_pattern, string=layer, flags=re.IGNORECASE):
-        field_mapping = ssap_field_mapping
-        field_mapping_role = 'PointAddress'
-    elif re.search(pattern=rcl_re_pattern, string=layer, flags=re.IGNORECASE):
-        field_mapping = rcl_field_mapping
-        field_mapping_role = 'StreetAddress'
-    elif re.search(pattern=poi_re_pattern, string=layer, flags=re.IGNORECASE):
-        field_mapping = poi_field_mapping
-        field_mapping_role = 'POI'
-    else:
-        print(f"Could not match '{layer}' to any of these recognized "
-              f"regex keywords:\n {ssap_re_pattern}, {rcl_re_pattern}.\n"
-              f"Add appropriate values to the '<layer name>_field_mapping' "
-              f"dict that's set at the beginning of the script")
-        return
+    # # Use RegEx to automatically match the incoming layer name
+    # if re.search(pattern=ssap_re_pattern, string=layer, flags=re.IGNORECASE):
+    #     field_mapping = ssap_field_mapping
+    #     field_mapping_role = 'PointAddress'
+    # elif re.search(pattern=rcl_re_pattern, string=layer, flags=re.IGNORECASE):
+    #     field_mapping = rcl_field_mapping
+    #     field_mapping_role = 'StreetAddress'
+    # elif re.search(pattern=poi_re_pattern, string=layer, flags=re.IGNORECASE):
+    #     field_mapping = poi_field_mapping
+    #     field_mapping_role = 'POI'
+    # else:
+    #     print(f"Could not match '{layer}' to any of these recognized "
+    #           f"regex keywords:\n {ssap_re_pattern}, {rcl_re_pattern}.\n"
+    #           f"Add appropriate values to the '<layer name>_field_mapping' "
+    #           f"dict that's set at the beginning of the script")
+    #     return
 
     # Format ref data. Needs to be in this specific format for arcpy
-    primary_ref_data = f"{loc_data} {field_mapping_role}"
+    primary_ref_data = f"{locdata} {locrole}"
 
     # Check for None types
-    if field_mapping is None or primary_ref_data is None:
-        print(f"Problem fetching parameters for '{layer}' when creating "
-              f"'{locname}'. The returned values are as follows... \n"
-              f"Locator source data:\n {field_mapping}.\n"
-              f"Field mapping:\n {primary_ref_data}\n")
+    if not primary_ref_data:
+        print(f"Problem fetching reference data when attempting to create the {locname!r} locator. \n"
+              f"The expected format is: '<locator data> <locator role>'\n"
+              f"Yet, this was provided: '{locdata} {locrole}'")
         print("Exiting tool...")
         return
 
@@ -391,10 +396,12 @@ start_time = time.time()  # Start timing
 # Create, rebuild, and/or publish locators as needed
 create_individual_loc(layer='AddressPoints', 
                       locname='PtAddress_General', 
-                      version="CURRENT_VERSION")
+                      field_mapping=ssap_field_mapping,
+                      locrole='PointAddress')
 create_individual_loc(layer='RoadCenterlines', 
-                      locname='StAddress_General', 
-                      version="CURRENT_VERSION")
+                      locname='StAddress_General',
+                      field_mapping=rcl_field_mapping,
+                      locrole='StreetAddress')
 create_composite_loc(
     name='Composite_General', 
     input_locs=[
@@ -410,11 +417,13 @@ publish_locator(profile=portal_profile_name, locname='Composite_General',
 
 # Standalone batch locators
 create_individual_loc(layer='RoadCenterlines', 
-                      locname='StreetAddress_Standalone', 
-                      version="CURRENT_VERSION")
+                      locname='StreetAddress_Standalone',
+                      field_mapping=rcl_field_mapping,
+                      locrole='StreetAddress')
 create_individual_loc(layer='AddressPoints', 
                       locname='PointAddress_Standalone', 
-                      version="CURRENT_VERSION")
+                      field_mapping=ssap_field_mapping,
+                      locrole='PointAddress')
 publish_locator(profile=portal_profile_name, 
                 locname='StreetAddress_Standalone',
                 locdata=os.path.join(locator_path, 
@@ -430,23 +439,29 @@ publish_locator(profile=portal_profile_name,
 
 '''~~~~POI locators~~~~'''
 create_individual_loc(layer='DistanceMarkers', 
-                      locname='POI_DistMrks1', 
-                      version="CURRENT_VERSION")
+                      locname='POI_DistMrks1',
+                      field_mapping='POI.PLACE_NAME DistanceMarkers.gcLabel1',
+                      locrole='POI')
 create_individual_loc(layer='DistanceMarkers', 
-                      locname='POI_DistMrks2', 
-                      version="CURRENT_VERSION")
+                      locname='POI_DistMrks2',
+                      field_mapping='POI.PLACE_NAME DistanceMarkers.gcLabel2',
+                      locrole='POI')
 create_individual_loc(layer='DistanceMarkers', 
-                      locname='POI_DistMrks3', 
-                      version="CURRENT_VERSION")
+                      locname='POI_DistMrks3',
+                      field_mapping='POI.PLACE_NAME DistanceMarkers.gcLabel3',
+                      locrole='POI')
 create_individual_loc(layer='DistanceMarkers', 
-                      locname='POI_DistMrks4', 
-                      version="CURRENT_VERSION")
+                      locname='POI_DistMrks4',
+                      field_mapping='POI.PLACE_NAME DistanceMarkers.gcLabel4',
+                      locrole='POI')
 create_individual_loc(layer='DistanceMarkers', 
-                      locname='POI_DistMrks5', 
-                      version="CURRENT_VERSION")
+                      locname='POI_DistMrks5',
+                      field_mapping='POI.PLACE_NAME DistanceMarkers.gcLabel5',
+                      locrole='POI')
 create_individual_loc(layer='DistanceMarkers', 
-                      locname='POI_DistMrks6', 
-                      version="CURRENT_VERSION")
+                      locname='POI_DistMrks6',
+                      field_mapping='POI.PLACE_NAME DistanceMarkers.gcLabel6',
+                      locrole='POI')
 create_composite_loc(name='Composite_Distmarkers',
                      input_locs=[
                          os.path.join(locator_path, "POI_DistMrks1.loc"),
@@ -454,7 +469,7 @@ create_composite_loc(name='Composite_Distmarkers',
                          os.path.join(locator_path, "POI_DistMrks3.loc"),
                          os.path.join(locator_path, "POI_DistMrks4.loc"),
                          os.path.join(locator_path, "POI_DistMrks5.loc"),
-                         os.path.join(locator_path, "POI_DistMrks6.loc"),]
+                         os.path.join(locator_path, "POI_DistMrks6.loc")]
                      )
 publish_locator(profile=portal_profile_name, 
                 locname='POI_DistanceMarkers',
