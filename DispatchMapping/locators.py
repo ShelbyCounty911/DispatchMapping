@@ -33,71 +33,84 @@ AGOL_URL = "https://www.arcgis.com"
 PORTAL_URL = "https://arcgis.shelbycounty911.org/portal"
 ENTERPRISE_URL = "https://arcgis.shelbycounty911.org"
 AUTH_TIMEOUT = 30  # Seconds to wait for GIS authentication before giving up
-LOCATOR_PATH = r"C:\Automation\DispatchMapping\Locators"
+VALID_ROLES = {"PointAddress", "StreetAddress", "POI"}
+ADDRESS_ROLES = {"PointAddress", "StreetAddress"}
 
 # ---------------------------------------------------------------------------
 # Field mappings
 # ---------------------------------------------------------------------------
 
+ADDRESS_SEARCH_FIELDS = [
+    ("Address",      "Address",      100),
+    ("Address2",     "Address2",     100),
+    ("Address3",     "Address3",     100),
+    ("Neighborhood", "Neighborhood",  50),
+    ("City",         "City",          50),
+    ("Subregion",    "County",        25),
+    ("Region",       "State",         25),
+    ("Postal",       "Postal",        20),
+    ("PostalExt",    "PostalExt",     20),
+    ("CountryCode",  "CountryCode",  100),
+]
+
 SSAP_FIELD_MAPPING = [
-    "PointAddress.FEATURE_ID AddressPoints.OBJECTID",
-    "PointAddress.HOUSE_NUMBER AddressPoints.stnum",
-    "PointAddress.STREET_PREFIX_DIR AddressPoints.predir",
-    "PointAddress.STREET_PREFIX_TYPE AddressPoints.pretype",
-    "PointAddress.STREET_NAME AddressPoints.name",
-    "PointAddress.STREET_SUFFIX_TYPE AddressPoints.type",
-    "PointAddress.STREET_SUFFIX_DIR AddressPoints.sufdir",
-    "PointAddress.FULL_STREET_NAME AddressPoints.address",
-    "PointAddress.SUB_ADDRESS_UNIT AddressPoints.unit_num",
-    "PointAddress.SUB_ADDRESS_UNIT_TYPE AddressPoints.unit_type",
-    "PointAddress.SUB_ADDRESS_LEVEL AddressPoints.floor",
-    "PointAddress.SUB_ADDRESS_BUILDING_UNIT AddressPoints.building",
-    "PointAddress.CITY AddressPoints.city",
-    "PointAddress.SUBREGION AddressPoints.county",
-    "PointAddress.REGION_ABBR AddressPoints.state",
-    "PointAddress.POSTAL AddressPoints.zip",
-    "PointAddress.POSTAL_EXT AddressPoints.zip4",
+    'PointAddress.FEATURE_ID AddressPoints.OBJECTID',
+    'PointAddress.HOUSE_NUMBER AddressPoints.STNUM',
+    'PointAddress.STREET_PREFIX_DIR AddressPoints.PREDIR',
+    'PointAddress.STREET_PREFIX_TYPE AddressPoints.PRETYPE',
+    'PointAddress.STREET_NAME AddressPoints.NAME',
+    'PointAddress.STREET_SUFFIX_TYPE AddressPoints.TYPE',
+    'PointAddress.STREET_SUFFIX_DIR AddressPoints.SUFDIR',
+    'PointAddress.FULL_STREET_NAME AddressPoints.ADDRESS',
+    'PointAddress.SUB_ADDRESS_UNIT AddressPoints.UNIT_NUM',
+    'PointAddress.SUB_ADDRESS_UNIT_TYPE AddressPoints.UNIT_TYPE',
+    'PointAddress.SUB_ADDRESS_LEVEL AddressPoints.FLOOR',
+    'PointAddress.SUB_ADDRESS_BUILDING_UNIT AddressPoints.BUILDING',
+    'PointAddress.CITY AddressPoints.CITY',
+    'PointAddress.SUBREGION AddressPoints.COUNTY',
+    'PointAddress.REGION_ABBR AddressPoints.STATE',
+    'PointAddress.POSTAL AddressPoints.ZIP',
 ]
 
 RCL_FIELD_MAPPING = [
-    "StreetAddress.FEATURE_ID RoadCenterlines.OBJECTID",
-    "StreetAddress.HOUSE_NUMBER_FROM_LEFT RoadCenterlines.l_f_add",
-    "StreetAddress.HOUSE_NUMBER_TO_LEFT RoadCenterlines.l_t_add",
-    "StreetAddress.HOUSE_NUMBER_FROM_RIGHT RoadCenterlines.r_f_add",
-    "StreetAddress.HOUSE_NUMBER_TO_RIGHT RoadCenterlines.r_t_add",
-    "StreetAddress.STREET_PREFIX_DIR RoadCenterlines.predir",
-    "StreetAddress.STREET_PREFIX_TYPE RoadCenterlines.pretype",
-    "StreetAddress.STREET_NAME RoadCenterlines.name",
-    "StreetAddress.STREET_SUFFIX_TYPE RoadCenterlines.type",
-    "StreetAddress.STREET_SUFFIX_DIR RoadCenterlines.sufdir",
-    "StreetAddress.CITY_LEFT RoadCenterlines.city_l",
-    "StreetAddress.CITY_RIGHT RoadCenterlines.city_r",
-    "StreetAddress.SUBREGION_LEFT RoadCenterlines.county_l",
-    "StreetAddress.SUBREGION_RIGHT RoadCenterlines.county_r",
-    "StreetAddress.REGION_ABBR_LEFT RoadCenterlines.state_l",
-    "StreetAddress.REGION_ABBR_RIGHT RoadCenterlines.state_r",
-    "StreetAddress.POSTAL_LEFT RoadCenterlines.zip_l",
-    "StreetAddress.POSTAL_RIGHT RoadCenterlines.zip_r",
+    'StreetAddress.FEATURE_ID RoadCenterlines.OBJECTID',
+    'StreetAddress.HOUSE_NUMBER_FROM_LEFT RoadCenterlines.L_F_ADD',
+    'StreetAddress.HOUSE_NUMBER_TO_LEFT RoadCenterlines.L_T_ADD',
+    'StreetAddress.HOUSE_NUMBER_FROM_RIGHT RoadCenterlines.R_F_ADD',
+    'StreetAddress.HOUSE_NUMBER_TO_RIGHT RoadCenterlines.R_T_ADD',
+    'StreetAddress.STREET_PREFIX_DIR RoadCenterlines.PREDIR',
+    'StreetAddress.STREET_PREFIX_TYPE RoadCenterlines.PRETYPE',
+    'StreetAddress.STREET_NAME RoadCenterlines.NAME',
+    'StreetAddress.STREET_SUFFIX_TYPE RoadCenterlines.TYPE',
+    'StreetAddress.STREET_SUFFIX_DIR RoadCenterlines.SUFDIR',
+    'StreetAddress.CITY_LEFT RoadCenterlines.CITY_L',
+    'StreetAddress.CITY_RIGHT RoadCenterlines.CITY_R',
+    'StreetAddress.SUBREGION_LEFT RoadCenterlines.COUNTY_L',
+    'StreetAddress.SUBREGION_RIGHT RoadCenterlines.COUNTY_R',
+    'StreetAddress.REGION_ABBR_LEFT RoadCenterlines.STATE_L',
+    'StreetAddress.REGION_ABBR_RIGHT RoadCenterlines.STATE_R',
+    'StreetAddress.POSTAL_LEFT RoadCenterlines.ZIP_L',
+    'StreetAddress.POSTAL_RIGHT RoadCenterlines.ZIP_R',
 ]
 
 MLGW_FIELD_MAPPING = [
-    "PointAddress.FEATURE_ID MLGW_Units.OBJECTID",
-    "PointAddress.HOUSE_NUMBER MLGW_Units.stnum",
-    "PointAddress.STREET_PREFIX_DIR MLGW_Units.predir",
-    "PointAddress.STREET_PREFIX_TYPE MLGW_Units.pretype",
-    "PointAddress.STREET_NAME MLGW_Units.name",
-    "PointAddress.STREET_SUFFIX_TYPE MLGW_Units.type",
-    "PointAddress.STREET_SUFFIX_DIR MLGW_Units.sufdir",
-    "PointAddress.FULL_STREET_NAME MLGW_Units.address",
-    "PointAddress.SUB_ADDRESS_UNIT MLGW_Units.unit_num",
-    "PointAddress.SUB_ADDRESS_UNIT_TYPE MLGW_Units.unit_type",
-    "PointAddress.SUB_ADDRESS_LEVEL MLGW_Units.floor",
-    "PointAddress.SUB_ADDRESS_BUILDING_UNIT MLGW_Units.building",
-    "PointAddress.CITY MLGW_Units.city",
-    "PointAddress.SUBREGION MLGW_Units.county",
-    "PointAddress.REGION_ABBR MLGW_Units.state",
-    "PointAddress.POSTAL MLGW_Units.zip",
-    "PointAddress.POSTAL_EXT MLGW_Units.zip4",
+    'PointAddress.FEATURE_ID MLGW_Unit.OBJECTID',
+    'PointAddress.HOUSE_NUMBER MLGW_Unit.ST_NUM',
+    'PointAddress.STREET_PREFIX_DIR MLGW_Unit.PREDIR',
+    'PointAddress.STREET_PREFIX_TYPE MLGW_Unit.PRETYPE',
+    'PointAddress.STREET_NAME MLGW_Unit.NAME',
+    'PointAddress.STREET_SUFFIX_TYPE MLGW_Unit.TYPE',
+    'PointAddress.STREET_SUFFIX_DIR MLGW_Unit.SUFDIR',
+    'PointAddress.FULL_STREET_NAME MLGW_Unit.ADDRESS',
+    'PointAddress.SUB_ADDRESS_UNIT MLGW_Unit.UNIT_NUM',
+    'PointAddress.SUB_ADDRESS_UNIT_TYPE MLGW_Unit.UNIT_TYPE',
+    'PointAddress.SUB_ADDRESS_LEVEL MLGW_Unit.FLOOR',
+    'PointAddress.SUB_ADDRESS_BUILDING_UNIT MLGW_Unit.BUILDING',
+    'PointAddress.CITY MLGW_Unit.CITY',
+    'PointAddress.SUBREGION MLGW_Unit.COUNTY',
+    'PointAddress.REGION_ABBR MLGW_Unit.STATE',
+    'PointAddress.POSTAL MLGW_Unit.ZIP',
+    'PointAddress.POSTAL_EXT MLGW_Unit.ZIP4',
 ]
 
 # ---------------------------------------------------------------------------
@@ -111,6 +124,18 @@ TEMP_DIR     = os.path.join(os.path.expanduser("~"), "AppData", "Local", "Temp")
 
 SSAP_LAYER_NAME = "AddressPoints"
 RCL_LAYER_NAME  = "RoadCenterlines"
+DIST_LAYER_NAME = "DistanceMarkers"
+
+# Local locator names (drive the .loc/.loz filenames on disk)
+LOC_GENERAL_COMPOSITE  = "Composite_General"
+LOC_DISTMRK_COMPOSITE  = "Composite_DistMarkers"
+LOC_MLGW               = "PointAddress_MLGW_Units"
+
+# Published service names — these become part of the service URL.
+# Do NOT rename without coordinating with consuming applications.
+SVC_GENERAL  = "Composite_General"
+SVC_DISTMRKS = "POI_DistanceMarkers"
+SVC_MLGW     = "PointAddress_MLGW_Units"
 
 # ---------------------------------------------------------------------------
 # Authentication
@@ -187,6 +212,127 @@ def _ensure_gdb(gdb_path: str) -> None:
         print(f"Created geodatabase: {gdb_path}")
 
 
+def _release_arcpy_locks() -> None:
+    """Clear cache and reset ArcPy environment state to help release locks."""
+    try:
+        arcpy.ClearWorkspaceCache_management()
+    except Exception:
+        pass
+    try:
+        arcpy.ResetEnvironments()
+    except Exception:
+        pass
+    arcpy.env.overwriteOutput = True
+
+
+def locator_path(locname: str) -> str:
+    """Full path to a locator's .loc file in LOCATOR_DIR."""
+    return os.path.join(LOCATOR_DIR, f"{locname}.loc")
+
+
+def _delete_locator(locname: str) -> bool:
+    """Remove a locator's .loc/.loz pair from LOCATOR_DIR.
+
+    Uses arcpy.management.Delete so the whole locator is removed as a unit —
+    os.remove on the .loc leaves the .loz orphaned, which then confuses the
+    next run's existence check.
+    """
+    loc_path = locator_path(locname)
+    try:
+        if arcpy.Exists(loc_path):
+            arcpy.management.Delete(loc_path)
+    except Exception as exc:
+        print(f"[{locname}] arcpy.Delete failed ({exc}); falling back to os.remove.")
+
+    # Sweep any residue arcpy left behind.
+    base = os.path.splitext(loc_path)[0]
+    for ext in (".loc", ".loz", ".loc.xml"):
+        stray = base + ext
+        if os.path.exists(stray):
+            try:
+                os.remove(stray)
+            except OSError as exc:
+                print(f"[{locname}] Could not remove '{stray}': {exc}")
+                return False
+    return True
+
+
+def _normalize_field_mapping(
+    field_mapping: str | list[str],
+    locrole: str,
+    locname: str,
+) -> list[str] | None:
+    """Coerce a field mapping to a list of entries and check it against *locrole*.
+
+    Accepts either a list of "Role.LOCATOR_FIELD Dataset.field" entries (the
+    address roles, which map many fields) or a single such string (POI, which
+    typically maps only PLACE_NAME). CreateLocator takes either form, but
+    normalizing here means the role check and the reference-field check below
+    only have one shape to handle.
+
+    Returns:
+        The entries as a list, or None if the mapping is empty or its role
+        prefixes disagree with *locrole*.
+    """
+    if isinstance(field_mapping, str):
+        entries = [e.strip() for e in field_mapping.split(";") if e.strip()]
+    else:
+        entries = [str(e).strip() for e in field_mapping if str(e).strip()]
+
+    if not entries:
+        print(f"[{locname}] Empty field mapping.")
+        return None
+
+    for entry in entries:
+        if "." not in entry or " " not in entry:
+            print(
+                f"[{locname}] Malformed field mapping entry: {entry!r}\n"
+                "  Expected 'Role.LOCATOR_FIELD Dataset.field'."
+            )
+            return None
+        prefix = entry.split(".", 1)[0]
+        if prefix != locrole:
+            print(
+                f"[{locname}] Field mapping declares role {prefix!r} but the "
+                f"locator role is {locrole!r}: {entry!r}"
+            )
+            return None
+
+    return entries
+
+
+def _check_reference_fields(entries: list[str], fc_path: str, locname: str) -> bool:
+    """Confirm each mapped reference field exists in *fc_path* with exact casing.
+
+    Reports mismatches; does not correct them. The field mapping is a
+    declaration, so a mismatch means either it is stale or upstream renamed
+    something, and both need a decision. Casing has changed under us before
+    (AGOL: Label1 -> LABEL1), which otherwise fails as an opaque
+    "cannot open locator".
+    """
+    actual = {f.name for f in arcpy.ListFields(fc_path)}
+    ci = {n.upper(): n for n in actual}
+    problems = []
+
+    for entry in entries:
+        ref_field = entry.split()[1].split(".", 1)[1]
+        if ref_field in actual:
+            continue
+        near = ci.get(ref_field.upper())
+        problems.append(
+            f"{ref_field!r} — casing is now {near!r}" if near
+            else f"{ref_field!r} — no such field"
+        )
+
+    if problems:
+        print(f"[{locname}] Field mapping does not match "
+              f"{os.path.basename(fc_path)}:")
+        for p in problems:
+            print(f"    {p}")
+        print(f"    Available: {', '.join(sorted(actual))}")
+        return False
+    return True
+
 # ---------------------------------------------------------------------------
 # Core functions
 # ---------------------------------------------------------------------------
@@ -202,8 +348,7 @@ def check_hosted_layer(profile: str, item_id: str):
         The portal Item object if found and accessible, otherwise None.
     """
     url = AGOL_URL if profile == AGOL_PROFILE else PORTAL_URL
-    verify_cert = profile == AGOL_PROFILE  # False for internal portal
-    gis = get_gis(profile=profile, url=url, verify_cert=verify_cert)
+    gis = get_gis(profile=profile, url=url, verify_cert=True)
 
     try:
         item = gis.content.get(item_id)
@@ -322,133 +467,194 @@ def get_local_locator(search_dir: str,
 
 
 def create_individual_loc(
-        layer, 
-        locname, 
-        field_mapping, 
-        locrole, 
-        version = "CURRENT_VERSION"
-        ):
-    """Create or rebuild a local locator."""
-
-    # Set local locator location and data.
-    local_gdb_name = "LocatorData.gdb"
-    locdata = os.path.join(ROOT_DIR, "Locators\\Data", local_gdb_name, layer)
-    loc_dir = os.path.join(ROOT_DIR, "Locators")
-    loc_path, _ = get_local_locator(search_dir=loc_dir, locname=locname)
-
-    # Format ref data. Needs to be in this specific format for arcpy
-    primary_ref_data = f"{locdata} {locrole}"
-
-    # Check for None types
-    if not primary_ref_data:
-        print(f"Problem fetching reference data when attempting to create the {locname!r} locator. \n"
-              f"The expected format is: '<locator data> <locator role>'\n"
-              f"Yet, this was provided: '{locdata} {locrole}'")
-        print("Exiting tool...")
-        return
-
-    # Create a new locator if it doesn't already exist
-    try:
-        if loc_path is None:
-            loc_path = os.path.join(LOCATOR_DIR, f"{locname}.loc")
-            print(f"Locator '{locname}' not found. Creating at '{loc_path}'...")
-            arcpy.geocoding.CreateLocator(
-                country_code="USA",
-                primary_reference_data=primary_ref_data,
-                field_mapping=field_mapping,
-                out_locator=loc_path,
-                language_code="ENG",
-                precision_type="GLOBAL_HIGH",
-                version_compatibility=version,  # type: ignore
-            )
-            print(f"Created: {loc_path}")
-
-            # Safety check to release potential locks
-            arcpy.ClearWorkspaceCache_management()
-        else:
-            print(f"Rebuilding '{locname}'...")
-            try:
-                arcpy.geocoding.RebuildAddressLocator(loc_path)
-                print(f"Rebuilt: {loc_path}")
-                arcpy.ClearWorkspaceCache_management()
-            except Exception as exc:
-                print(
-                    f"Could not rebuild '{locname}'. "
-                    "A lock may be preventing access — close ArcGIS Pro and retry.\n"
-                    f"Error: {exc}"
-                )
-    except arcpy.ExecuteError:
-        print(f"ArcPy error: {arcpy.GetMessages(2)}")
-
-
-def create_composite_loc(name: str, input_locs: list[str]) -> None:
-    """Assemble a composite address locator from a list of individual locators.
-
-    Skips creation silently if the composite already exists. Raises
-    ValueError if fewer than two input locators are provided.
+        layer: str,
+        locname: str,
+        field_mapping: str | list[str],
+        locrole: str,
+        precision: str = "GLOBAL_HIGH",
+        version: str = "CURRENT_VERSION",
+        ) -> bool:
+    """Build a local locator from scratch. Deletes and re-creates every time.
 
     Args:
-        name:       Output composite locator name (without extension).
-        input_locs: Ordered list of full paths to individual .loc files.
+        layer:         Staged feature class name inside STAGING_GDB.
+        locname:       Locator name (drives the .loc/.loz filenames).
+        field_mapping: List of "Role.LOCATOR_FIELD Dataset.field" entries, or a
+                       single such string for one-field roles like POI.
+        locrole:       One of VALID_ROLES. Must match the mapping's prefixes.
+        precision:     GLOBAL_HIGH for address roles; GLOBAL_LOW builds faster
+                       and is usually sufficient for small single-field POI
+                       layers.
+        version:       version_compatibility passed to CreateLocator.
+
+    Returns:
+        True if the locator exists and is usable on return, False otherwise.
     """
-    if len(input_locs) < 2:
-        raise ValueError(
-            f"At least 2 locators required for a composite; "
-            f"{len(input_locs)} provided."
+    if locrole not in VALID_ROLES:
+        print(f"[{locname}] Unexpected locator role: {locrole!r}")
+        return False
+
+    entries = _normalize_field_mapping(field_mapping, locrole, locname)
+    if entries is None:
+        return False
+
+    locdata = os.path.join(STAGING_GDB, layer)
+    if not arcpy.Exists(locdata):
+        print(
+            f"[{locname}] Reference data missing: {locdata}\n"
+            "  The source layer was not staged. Check step 1."
         )
+        return False
 
-    composite_path = os.path.join(LOCATOR_DIR, f"{name}.loc")
-    if os.path.exists(composite_path):
-        print(f"Composite locator already exists — skipping: {composite_path}")
-        return
+    if not _check_reference_fields(entries, locdata, locname):
+        return False
 
-    for loc in input_locs:
-        if not arcpy.Exists(loc):
-            raise FileNotFoundError(f"Missing input locator: {loc}")
+    if not _delete_locator(locname):
+        return False
 
-    # Build the in_address_locators string (ref name capped at 14 chars)
-    in_locators_str = ";".join(
-        f"{loc} {os.path.splitext(os.path.basename(loc))[0][:14]}"
-        for loc in input_locs
-    )
-
-    address_fields = [
-        ("Address",      99, 100),
-        ("Address2",     99, 100),
-        ("Address3",     99, 100),
-        ("Neighborhood", 49,  50),
-        ("City",         49,  50),
-        ("Subregion",    49,  25),  # displayed as "County"
-        ("Region",       49,  25),  # displayed as "State"
-        ("Postal",       19,   5),
-        ("PostalExt",    19,   4),
-        ("CountryCode",  99,   5),
-    ]
-
-    field_parts = []
-    for field_name, field_len, display_len in address_fields:
-        alias = "County" if field_name == "Subregion" else field_name
-        header = (
-            f'{field_name} "{alias}" true true false '
-            f"{display_len} Text 0 0,First,#"
-        )
-        sources = ",".join(
-            f"{loc},{field_name},0,{field_len}" for loc in input_locs
-        )
-        field_parts.append(f"{header},{sources};")
-
-    field_mapping = "".join(field_parts).rstrip(";")
+    loc_path = locator_path(locname)
+    print(f"[{locname}] Creating {locrole} locator at '{loc_path}'...")
 
     try:
-        print(in_locators_str)
-        arcpy.geocoding.CreateCompositeAddressLocator(
-            in_address_locators=in_locators_str,
-            in_field_map=field_mapping,
-            out_composite_address_locator=composite_path,
+        _release_arcpy_locks()
+        arcpy.geocoding.CreateLocator(
+            country_code="USA",
+            primary_reference_data=f"{locdata} {locrole}",
+            field_mapping=entries,
+            out_locator=loc_path,
+            language_code="ENG",
+            precision_type=precision,   # type: ignore
+            version_compatibility=version,  # type: ignore
         )
-        print(f"Composite locator created: {composite_path}")
+    except arcpy.ExecuteError:
+        print(f"[{locname}] ArcPy error:\n{arcpy.GetMessages(2)}")
+        return False
     except Exception as exc:
-        arcpy.AddError(f"Unexpected error creating composite locator: {exc}")
+        print(f"[{locname}] Unexpected error: {exc}")
+        return False
+    finally:
+        _release_arcpy_locks()
+
+    built_loc, built_loz = get_local_locator(LOCATOR_DIR, locname)
+    if not (built_loc and built_loz):
+        print(f"[{locname}] Build reported success but .loc/.loz pair is incomplete.")
+        return False
+
+    print(f"[{locname}] Created: {loc_path}")
+    return True
+
+
+def create_composite_loc(
+    name: str,
+    participants: list[tuple[str, str]],
+) -> bool:
+    """Assemble a composite locator from individual locators.
+
+    Always deletes and re-creates. The participants are rebuilt from scratch on
+    every run, and a composite stores absolute paths to them, so a retained
+    composite would reference the previous build.
+
+    Field map handling depends on the participants' roles:
+      * all ADDRESS_ROLES -> explicit map over ADDRESS_SEARCH_FIELDS, which is
+        what lets Subregion display as "County".
+      * all one non-address role (e.g. POI) -> in_field_map omitted so the tool
+        derives it. POI exposes a different search-field vocabulary than the
+        address roles, and an address-shaped map will not bind to it.
+      * mixed roles -> refused; see the note in the error text.
+
+    Args:
+        name:         Output composite locator name (without extension).
+        participants: Ordered (loc_path, role) pairs.
+
+    Returns:
+        True if the composite exists on return.
+    """
+    if len(participants) < 2:
+        print(f"[{name}] At least 2 locators required; {len(participants)} given.")
+        return False
+
+    paths = [p for p, _ in participants]
+    roles = [r for _, r in participants]
+
+    bad = set(roles) - VALID_ROLES
+    if bad:
+        print(f"[{name}] Unsupported role(s): {sorted(bad)}")
+        return False
+
+    for loc in paths:
+        if not arcpy.Exists(loc):
+            print(f"[{name}] Missing input locator: {loc}")
+            return False
+
+    # WARNING — 14-char reference name truncation:
+    # ArcGIS caps participant reference names at 14 chars and requires them to
+    # be unique AFTER truncation. A collision may not raise; the composite can
+    # bind to the wrong participant and fail later as "cannot open locator".
+    # Put the distinguishing token early in the name (MLGW_Units_PointAddress,
+    # not PointAddress_MLGW_Units).
+    ref_names = [os.path.splitext(os.path.basename(p))[0][:14] for p in paths]
+    if len(set(ref_names)) != len(ref_names):
+        dupes = {n for n in ref_names if ref_names.count(n) > 1}
+        print(f"[{name}] Ref names collide after truncation: {sorted(dupes)}")
+        return False
+
+    kwargs = {
+        "in_address_locators": ";".join(
+            f"{p} {r}" for p, r in zip(paths, ref_names)
+        ),
+        "out_composite_address_locator": locator_path(name),
+    }
+
+    role_set = set(roles)
+    if role_set <= ADDRESS_ROLES:
+        field_parts = []
+        for out_field, alias, length in ADDRESS_SEARCH_FIELDS:
+            # NOTE: the source side identifies a participant by PATH, not by
+            # its 14-char ref name. Ref names are only for in_address_locators
+            # and in_selection_criteria. Using ref names here yields
+            # ERROR 003648 with every field reported unmapped.
+            sources = ",".join(
+                f"{p},{out_field},0,{length}" for p in paths
+            )
+            header = (
+                f'{out_field} "{alias}" true true false '
+                f"{length} Text 0 0,First,#"
+            )
+            field_parts.append(f"{header},{sources}")
+        kwargs["in_field_map"] = ";".join(field_parts)
+
+    elif len(role_set) == 1:
+        print(f"[{name}] Single {roles[0]} role — letting the tool derive the "
+              "field map.")
+
+    else:
+        print(
+            f"[{name}] Mixed roles {sorted(role_set)} require an explicit "
+            "cross-role field map (e.g. POI's place-name field aliased onto "
+            "the composite Address slot). The non-address search field names "
+            "are not recorded here yet — build a single-role composite, or "
+            "add the role to ADDRESS_SEARCH_FIELDS after confirming its field "
+            "list from an ERROR 003648 message."
+        )
+        return False
+
+    if not _delete_locator(name):
+        return False
+
+    try:
+        _release_arcpy_locks()
+        arcpy.geocoding.CreateCompositeAddressLocator(**kwargs)
+    except arcpy.ExecuteError:
+        print(f"[{name}] ArcPy error:\n{arcpy.GetMessages(2)}")
+        return False
+    except Exception as exc:
+        print(f"[{name}] Unexpected error: {exc}")
+        return False
+    finally:
+        _release_arcpy_locks()
+
+    print(f"[{name}] Composite created: {locator_path(name)}")
+    return True
 
 
 def publish_locator(
@@ -594,123 +800,161 @@ def publish_locator(
 # Execution
 # ---------------------------------------------------------------------------
 
+SOURCE_GDB = r"\\sc911-gis01\TCSTransport\Upload\TCSTransport.gdb"
+
+
+def stage_source_data() -> None:
+    """Step 1 — copy/download all reference layers into the staging GDB."""
+    print("Step 1: Staging source layers for locator builds...\n")
+    start = time.time()
+
+    # copy_files(
+    #     source_layer="ROAD",
+    #     source_gdb=SOURCE_GDB,
+    #     dest_layer=RCL_LAYER_NAME,
+    #     dest_gdb=STAGING_GDB,
+    # )
+    # copy_files(
+    #     source_layer="ADDRESS",
+    #     source_gdb=SOURCE_GDB,
+    #     dest_layer=SSAP_LAYER_NAME,
+    #     dest_gdb=STAGING_GDB,
+    # )
+    copy_files(
+            source_layer="DistanceMarkers",
+            source_gdb=r"\\sc911-gis01.int.shelbycounty911.org\GIS\Data\Production.gdb\Trails\DistanceMarkers",
+            dest_layer=DIST_LAYER_NAME,
+            dest_gdb=STAGING_GDB,
+        )
+    # download_files(
+    #         gdb_name="LocatorData.gdb",
+    #         layer_name="MLGW_Unit",
+    #         item_id="02fa4cf8772e4ee490bed4951aafb53d",
+    #         prof=AGOL_PROFILE,
+    #     )
+
+    print(f"Staging complete. Elapsed: {(time.time() - start) / 60:.2f} min\n")
+
+
+def build_general_composite() -> None:
+    """Point + street composite for call-plotting apps."""
+    ok = create_individual_loc(
+        layer=SSAP_LAYER_NAME,
+        locname="PtAddress_General",
+        field_mapping=SSAP_FIELD_MAPPING,
+        locrole="PointAddress",
+    )
+    ok &= create_individual_loc(
+        layer=RCL_LAYER_NAME,
+        locname="StAddress_General",
+        field_mapping=RCL_FIELD_MAPPING,
+        locrole="StreetAddress",
+    )
+    if not ok:
+        print("Skipping Composite_General — one or more children failed.\n")
+        return
+
+    if not create_composite_loc(
+        name=LOC_GENERAL_COMPOSITE,
+        participants=[
+            (locator_path("PtAddress_General"),  "PointAddress"),
+            (locator_path("StAddress_General"), "StreetAddress"),
+        ],
+    ):
+        return
+    publish_locator(
+        profile=PORTAL_PROFILE,
+        locname=SVC_GENERAL,
+        locdata=locator_path(LOC_GENERAL_COMPOSITE),
+        desc=(
+            "Composite of point and street address locators. "
+            "Intended for use by call-plotting applications."
+        ),
+        batchsize=1000,
+        sharing="ORG",
+        hosted_folder="Locators",
+    )
+
+
+def build_distance_markers() -> None:
+    """Six single-field POI locators over the distance-marker layer."""
+
+    names = [f"POI_DistMrks{i}" for i in range(1, 7)]
+    ok = True
+    for i, locname in enumerate(names, start=1):
+        ok &= create_individual_loc(
+            layer=DIST_LAYER_NAME,
+            locname=locname,
+            field_mapping=f"POI.PLACE_NAME {DIST_LAYER_NAME}.Label{i}",
+            locrole="POI",
+            precision="GLOBAL_HIGH",
+        )
+    if not ok:
+        print(f"Skipping {LOC_DISTMRK_COMPOSITE} — one or more children failed.\n")
+        return
+
+    if not create_composite_loc(
+        name=LOC_DISTMRK_COMPOSITE,
+        participants=[(locator_path(n), "POI") for n in names],
+    ):
+        return
+    
+    publish_locator(
+        profile=PORTAL_PROFILE,
+        locname=SVC_DISTMRKS,
+        locdata=locator_path(LOC_DISTMRK_COMPOSITE),
+        desc=(
+            "Includes different combinations of distance marker "
+            "names and types for searching purposes."
+        ),
+        batchsize=10000,
+        sharing="ORG",
+        hosted_folder="Locators",
+    )
+
+
+# def build_mlgw_units() -> None:
+#     """MLGW unit-level point addresses (FME-preprocessed source)."""
+#     if not create_individual_loc(
+#         layer="MLGW_Units",
+#         locname=LOC_MLGW,
+#         field_mapping=MLGW_FIELD_MAPPING,
+#         locrole="PointAddress",
+#     ):
+#         print(f"Skipping publish of {SVC_MLGW} — build failed.\n")
+#         return
+
+#     publish_locator(
+#         profile=PORTAL_PROFILE,
+#         locname=SVC_MLGW,
+#         locdata=locator_path(LOC_MLGW),
+#         desc=(
+#             "Point address locator that finds addresses that have unit information. "
+#             "The reference data was preprocessed via FME and uploaded to Portal, then "
+#             "downloaded to local dirs. Note that only data which matches SC9-1-1 "
+#             "address points is loaded."
+#         ),
+#         batchsize=5000,
+#         sharing="ORG",
+#         hosted_folder="Locators",
+#     )
+
+
+def main() -> None:
+    overall_start = time.time()
+
+    stage_source_data()
+
+    print("Step 2: Creating/rebuilding and publishing locators...")
+    build_general_composite()
+    build_distance_markers()
+    # build_mlgw_units()
+
+    print(
+        f"Locator rebuild and publishing complete. "
+        f"Total elapsed: {(time.time() - overall_start) / 60:.2f} min\n"
+    )
+
+
 if __name__ == "__main__":
-    SOURCE_GDB = r"C:\TCSTransport\Upload\TCSTransport.gdb"
-
-    # ------------------------------------------------------------------
-    # Step 1: Stage source data
-    # ------------------------------------------------------------------
-    print("Staging source layers for locator builds...")
-    start_time = time.time()
-
-    copy_files(
-        source_layer="ROAD",
-        source_gdb=SOURCE_GDB,
-        dest_layer=RCL_LAYER_NAME,
-        dest_gdb=STAGING_GDB,
-    )
-    copy_files(
-        source_layer="ADDRESS",
-        source_gdb=SOURCE_GDB,
-        dest_layer=SSAP_LAYER_NAME,
-        dest_gdb=STAGING_GDB,
-    )
-    download_files(
-        gdb_name="LocatorData.gdb",
-        layer_name="DistanceMarkers",
-        item_id="3b8ff43116c04ddab019af4c40e87d92",
-        prof=AGOL_PROFILE,
-    )
-end_time = time.time()  # End timing
-print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes.\n") # type: ignore
-
-
-#~~~~~~~~~~~~ Step 2: Search for and find all relevant locators ~~~~~~~~~~~~#
-print("Step 2: Creating/rebuilding locators...")
-start_time = time.time()  # Start timing
-
-# --- General composite (point + street) ---
-create_individual_loc(
-    layer=SSAP_LAYER_NAME, 
-    locname="PtAddress_General", 
-    field_mapping=SSAP_FIELD_MAPPING,
-    locrole='PointAddress')
-create_individual_loc(
-    layer=RCL_LAYER_NAME, 
-    locname="StAddress_General", 
-    field_mapping=RCL_FIELD_MAPPING,
-    locrole='StreetAddress')
-create_composite_loc(
-    name="Composite_General",
-    input_locs=[
-        os.path.join(LOCATOR_DIR, "PtAddress_General.loc"),
-        os.path.join(LOCATOR_DIR, "StAddress_General.loc"),
-    ],
-)
-publish_locator(
-    profile=PORTAL_PROFILE,
-    locname="Composite_General",
-    locdata=os.path.join(LOCATOR_DIR, "Composite_General.loc"),
-    desc=(
-        "Composite of point and street address locators. "
-        "Intended for use by call-plotting applications."
-    ),
-    batchsize=1000,
-    sharing="ORG",
-    hosted_folder="Locators",
-)
-
-# --- Distance marker and other POI locators ---
-dist_marker_locs = [
-    os.path.join(LOCATOR_DIR, f"POI_DistMrks{i}.loc") for i in range(1, 7)
-]
-for i, loc_path in enumerate(dist_marker_locs, start=1):
-    create_individual_loc(
-        layer="DistanceMarkers",
-        locname=f"POI_DistMrks{i}",
-        field_mapping=f"POI.PLACE_NAME DistanceMarkers.Label{i}",
-        locrole='POI',
-        version="CURRENT_VERSION",
-    )
-
-create_composite_loc(
-    name="Composite_Distmarkers",
-    input_locs=dist_marker_locs,
-)
-publish_locator(
-    profile=PORTAL_PROFILE,
-    locname="POI_DistanceMarkers",
-    locdata=os.path.join(LOCATOR_DIR, "composite_distmarkers.loc"),
-    desc=(
-        "Includes different combinations of distance marker "
-        "names and types for searching purposes."
-    ),
-    batchsize=10000,
-    sharing="ORG",
-    hosted_folder="Locators",
-)
-
-# --- MLGW Units locator ---
-create_individual_loc(
-    layer="MLGW_Units",
-    locname="PointAddress_MLGW_Units",
-    field_mapping=MLGW_FIELD_MAPPING,
-    locrole="PointAddress",
-    version="CURRENT_VERSION")
-publish_locator(
-    profile=PORTAL_PROFILE,
-    locname="PointAddress_MLGW_Units",
-    locdata=os.path.join(LOCATOR_DIR, "PointAddress_MLGW_Units.loc"),
-    desc=(
-        "Point address locator that finds addresses that have unit information. "
-        "The reference data was preprocessed via FME and uploaded to Portal, then "
-        "downloaded to local dirs. Note that only data which matches SC9-1-1 "
-        "address points is loaded."
-    ),
-    batchsize=5000,
-    sharing="ORG",
-    hosted_folder="Locators",
-)
-
-print(f"Locator rebuild and publishing complete. "
-        f"Elapsed: {(time.time() - start_time) / 60:.2f} min\n")
+    main()
