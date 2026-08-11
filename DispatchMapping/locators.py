@@ -35,12 +35,6 @@ ENTERPRISE_URL = "https://arcgis.shelbycounty911.org"
 AUTH_TIMEOUT = 30  # Seconds to wait for GIS authentication before giving up
 LOCATOR_PATH = r"C:\Automation\DispatchMapping\Locators"
 
-# # Layer-name keywords used to infer locator role via regex
-# RCL_KEYWORDS  = ["rcl", "road", "centerline"]
-# SSAP_KEYWORDS = ["ssap", "address", "structure"]
-# POI_KEYWORDS  = ["poi", "point_of_interest", "marker", "mrk"]
-# MLGW_KEYWORDS = ["mlgw", "utility", "unit"]
-
 # ---------------------------------------------------------------------------
 # Field mappings
 # ---------------------------------------------------------------------------
@@ -85,8 +79,6 @@ RCL_FIELD_MAPPING = [
     "StreetAddress.POSTAL_LEFT RoadCenterlines.zip_l",
     "StreetAddress.POSTAL_RIGHT RoadCenterlines.zip_r",
 ]
-
-# POI_FIELD_MAPPING = ["POI.PLACE_NAME DistanceMarkers.gcLabel4"]
 
 MLGW_FIELD_MAPPING = [
     "PointAddress.FEATURE_ID MLGW_Units.OBJECTID",
@@ -344,29 +336,6 @@ def create_individual_loc(
     loc_dir = os.path.join(ROOT_DIR, "Locators")
     loc_path, _ = get_local_locator(search_dir=loc_dir, locname=locname)
 
-    # # Fetch field mapping and their respective roles
-    # # Then set up the primary reference table according to the role
-    # ssap_re_pattern = r'(' + '|'.join(ssap_re_values) + r')'
-    # rcl_re_pattern = r'(' + '|'.join(rcl_re_values) + r')'
-    # poi_re_pattern = r'(' + '|'.join(poi_re_values) + r')'
-
-    # # Use RegEx to automatically match the incoming layer name
-    # if re.search(pattern=ssap_re_pattern, string=layer, flags=re.IGNORECASE):
-    #     field_mapping = ssap_field_mapping
-    #     field_mapping_role = 'PointAddress'
-    # elif re.search(pattern=rcl_re_pattern, string=layer, flags=re.IGNORECASE):
-    #     field_mapping = rcl_field_mapping
-    #     field_mapping_role = 'StreetAddress'
-    # elif re.search(pattern=poi_re_pattern, string=layer, flags=re.IGNORECASE):
-    #     field_mapping = poi_field_mapping
-    #     field_mapping_role = 'POI'
-    # else:
-    #     print(f"Could not match '{layer}' to any of these recognized "
-    #           f"regex keywords:\n {ssap_re_pattern}, {rcl_re_pattern}.\n"
-    #           f"Add appropriate values to the '<layer name>_field_mapping' "
-    #           f"dict that's set at the beginning of the script")
-    #     return
-
     # Format ref data. Needs to be in this specific format for arcpy
     primary_ref_data = f"{locdata} {locrole}"
 
@@ -390,6 +359,7 @@ def create_individual_loc(
                 out_locator=loc_path,
                 language_code="ENG",
                 precision_type="GLOBAL_HIGH",
+                version_compatibility=version,  # type: ignore
             )
             print(f"Created: {loc_path}")
         else:
@@ -397,6 +367,9 @@ def create_individual_loc(
             try:
                 arcpy.geocoding.RebuildAddressLocator(loc_path)
                 print(f"Rebuilt: {loc_path}")
+
+                # Close workspace so that locks don't cause issues
+                arcpy.ClearWorkspaceCache_management
             except Exception as exc:
                 print(
                     f"Could not rebuild '{locname}'. "
@@ -508,8 +481,8 @@ def publish_locator(
     sddraft_path = os.path.join(TEMP_DIR, f"{locname}.sddraft")
     sd_path      = os.path.join(TEMP_DIR, f"{locname}.sd")
     url          = AGOL_URL if profile == AGOL_PROFILE else PORTAL_URL
-    verify_cert  = profile == AGOL_PROFILE
-    gis          = get_gis(profile=profile, url=url, verify_cert=verify_cert)
+    # verify_cert  = profile == AGOL_PROFILE
+    gis          = get_gis(profile=profile, url=url, verify_cert=True)
 
     try:
         # Step 1 — create service definition draft
@@ -655,85 +628,6 @@ print(f"Time lapsed: {(end_time - start_time)/60:.2f} minutes.\n") # type: ignor
 print("Step 2: Creating/rebuilding locators...")
 start_time = time.time()  # Start timing
 
-# Create, rebuild, and/or publish locators as needed
-create_individual_loc(layer='AddressPoints', 
-                      locname='PtAddress_General', 
-                      field_mapping=SSAP_FIELD_MAPPING,
-                      locrole='PointAddress')
-create_individual_loc(layer='RoadCenterlines', 
-                      locname='StAddress_General',
-                      field_mapping=RCL_FIELD_MAPPING,
-                      locrole='StreetAddress')
-create_composite_loc(
-    name='Composite_General', 
-    input_locs=[
-        os.path.join(LOCATOR_PATH, "PtAddress_General.loc"),
-        os.path.join(LOCATOR_PATH, "StAddress_General.loc")]
-    )
-
-# Standalone batch locators
-create_individual_loc(layer='RoadCenterlines', 
-                      locname='StreetAddress_Standalone',
-                      field_mapping=RCL_FIELD_MAPPING,
-                      locrole='StreetAddress')
-create_individual_loc(layer='AddressPoints', 
-                      locname='PointAddress_Standalone', 
-                      field_mapping=SSAP_FIELD_MAPPING,
-                      locrole='PointAddress')
-publish_locator(profile=PORTAL_PROFILE, 
-                locname='StreetAddress_Standalone',
-                locdata=os.path.join(LOCATOR_PATH, 
-                                     'StreetAddress_Standalone.loc'),
-                desc='Streets-only locator for use in batch geocoding',
-                batchsize=5000, sharing='ORG', hosted_folder='Locators')
-publish_locator(profile=PORTAL_PROFILE, 
-                locname='PointAddress_Standalone',
-                locdata=os.path.join(LOCATOR_PATH, 
-                                     'PointAddress_Standalone.loc'),
-                desc='Address-only locator for use in batch geocoding',
-                batchsize=5000, sharing='ORG', hosted_folder='Locators')
-
-'''~~~~POI locators~~~~'''
-create_individual_loc(layer='DistanceMarkers', 
-                      locname='POI_DistMrks1',
-                      field_mapping='POI.PLACE_NAME DistanceMarkers.gcLabel1',
-                      locrole='POI')
-create_individual_loc(layer='DistanceMarkers', 
-                      locname='POI_DistMrks2',
-                      field_mapping='POI.PLACE_NAME DistanceMarkers.gcLabel2',
-                      locrole='POI')
-create_individual_loc(layer='DistanceMarkers', 
-                      locname='POI_DistMrks3',
-                      field_mapping='POI.PLACE_NAME DistanceMarkers.gcLabel3',
-                      locrole='POI')
-create_individual_loc(layer='DistanceMarkers', 
-                      locname='POI_DistMrks4',
-                      field_mapping='POI.PLACE_NAME DistanceMarkers.gcLabel4',
-                      locrole='POI')
-create_individual_loc(layer='DistanceMarkers', 
-                      locname='POI_DistMrks5',
-                      field_mapping='POI.PLACE_NAME DistanceMarkers.gcLabel5',
-                      locrole='POI')
-create_individual_loc(layer='DistanceMarkers', 
-                      locname='POI_DistMrks6',
-                      field_mapping='POI.PLACE_NAME DistanceMarkers.gcLabel6',
-                      locrole='POI')
-create_composite_loc(name='Composite_Distmarkers',
-                     input_locs=[
-                         os.path.join(LOCATOR_PATH, "POI_DistMrks1.loc"),
-                         os.path.join(LOCATOR_PATH, "POI_DistMrks2.loc"),
-                         os.path.join(LOCATOR_PATH, "POI_DistMrks3.loc"),
-                         os.path.join(LOCATOR_PATH, "POI_DistMrks4.loc"),
-                         os.path.join(LOCATOR_PATH, "POI_DistMrks5.loc"),
-                         os.path.join(LOCATOR_PATH, "POI_DistMrks6.loc")]
-                     )
-publish_locator(profile=PORTAL_PROFILE, 
-                locname='POI_DistanceMarkers',
-                locdata=LOCATOR_PATH + r'\composite_distmarkers.loc',
-                desc='Includes different combinations of distance marker '
-                'names and types for searching purposes',
-                batchsize=10000, sharing='ORG', hosted_folder='Locators')
-
 # --- General composite (point + street) ---
 create_individual_loc(
     layer=SSAP_LAYER_NAME, 
@@ -764,36 +658,6 @@ publish_locator(
     sharing="ORG",
     hosted_folder="Locators",
 )
-
-# # --- Standalone batch locators ---
-# create_individual_loc(
-#     layer=RCL_LAYER_NAME,
-#     locname="StreetAddress_Standalone",
-#     version="CURRENT_VERSION",
-# )
-# create_individual_loc(
-#     layer=SSAP_LAYER_NAME,
-#     locname="PointAddress_Standalone",
-#     version="CURRENT_VERSION",
-# )
-# publish_locator(
-#     profile=PORTAL_PROFILE,
-#     locname="StreetAddress_Standalone",
-#     locdata=os.path.join(LOCATOR_DIR, "StreetAddress_Standalone.loc"),
-#     desc="Streets-only locator for use in batch geocoding.",
-#     batchsize=5000,
-#     sharing="ORG",
-#     hosted_folder="Locators",
-# )
-# publish_locator(
-#     profile=PORTAL_PROFILE,
-#     locname="PointAddress_Standalone",
-#     locdata=os.path.join(LOCATOR_DIR, "PointAddress_Standalone.loc"),
-#     desc="Address-only locator for use in batch geocoding.",
-#     batchsize=5000,
-#     sharing="ORG",
-#     hosted_folder="Locators",
-# )
 
 # --- Distance marker and other POI locators ---
 dist_marker_locs = [
