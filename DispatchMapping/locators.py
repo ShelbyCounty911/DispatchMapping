@@ -667,7 +667,7 @@ for i, loc_path in enumerate(dist_marker_locs, start=1):
     create_individual_loc(
         layer="DistanceMarkers",
         locname=f"POI_DistMrks{i}",
-        field_mapping=f"Label{i}",
+        field_mapping=f"POI.PLACE_NAME DistanceMarkers.Label{i}",
         locrole='POI',
         version="CURRENT_VERSION",
     )
