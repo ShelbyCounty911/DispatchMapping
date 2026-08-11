@@ -362,14 +362,15 @@ def create_individual_loc(
                 version_compatibility=version,  # type: ignore
             )
             print(f"Created: {loc_path}")
+
+            # Safety check to release potential locks
+            arcpy.ClearWorkspaceCache_management()
         else:
             print(f"Rebuilding '{locname}'...")
             try:
                 arcpy.geocoding.RebuildAddressLocator(loc_path)
                 print(f"Rebuilt: {loc_path}")
-
-                # Close workspace so that locks don't cause issues
-                arcpy.ClearWorkspaceCache_management
+                arcpy.ClearWorkspaceCache_management()
             except Exception as exc:
                 print(
                     f"Could not rebuild '{locname}'. "
