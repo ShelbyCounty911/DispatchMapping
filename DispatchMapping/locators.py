@@ -14,28 +14,57 @@ For full documentation see: https://github.com/ShelbyCounty911/DispatchMapping
 """
 
 import os
-import re
 import time
 import threading
+from contextlib import contextmanager
+import warnings
+import urllib3
 
 import arcpy
 import pandas as pd
 from arcgis.gis import GIS
 
+
 # ---------------------------------------------------------------------------
 # Critical parameters — edit as needed
 # ---------------------------------------------------------------------------
 
+# Default dirs
 ROOT_DIR = r"C:\Automation\DispatchMapping"
+
+# Auth and profile management
 AGOL_PROFILE = "agol"
 PORTAL_PROFILE = "portal"
 AGOL_URL = "https://www.arcgis.com"
-PORTAL_URL = "https://arcgis.shelbycounty911.org/portal"
 ENTERPRISE_URL = "https://arcgis.shelbycounty911.org"
-AUTH_TIMEOUT = 30  # Seconds to wait for GIS authentication before giving up
+
+# ---------------------------------------------------------------------------
+# Derived params — do not edit below this line unless necessary
+# ---------------------------------------------------------------------------
+
+# Roles for matching roles to field mapping
 VALID_ROLES = {"PointAddress", "StreetAddress", "POI"}
-ADDRESS_ROLES = {"PointAddress", "StreetAddress"}
-SOURCE_GDB = r"\\sc911-gis01\TCSTransport\Upload\TCSTransport.gdb"
+
+LOCATOR_DIR = os.path.join(ROOT_DIR, "Locators")
+LOC_DATA_DIR = os.path.join(LOCATOR_DIR, "Data")
+STAGING_GDB  = os.path.join(LOC_DATA_DIR, "LocatorData.gdb")
+TEMP_DIR     = os.path.join(os.path.expanduser("~"), "AppData", "Local", "Temp")
+
+SSAP_LAYER_NAME = "AddressPoints"
+RCL_LAYER_NAME  = "RoadCenterlines"
+DIST_LAYER_NAME = "DistanceMarkers"
+MLGW_LAYER_NAME = "MLGW_Unit"
+
+# Local locator names (drive the .loc/.loz filenames on disk). Update as needed
+LOC_GENERAL_COMPOSITE  = "Composite_General"
+LOC_DISTMRK_COMPOSITE  = "Composite_DistMarkers"
+LOC_MLGW               = "PointAddress_MLGW_Unit"
+
+# Published service names — these become part of the service URL.
+# Do NOT rename without coordinating with consuming applications.
+SVC_GENERAL  = "Composite_General"
+SVC_DISTMRKS = "POI_DistanceMarkers"
+SVC_MLGW     = "PointAddress_MLGWUnits"
 
 # ---------------------------------------------------------------------------
 # Field mappings
@@ -46,9 +75,6 @@ SOURCE_GDB = r"\\sc911-gis01\TCSTransport\Upload\TCSTransport.gdb"
 # the field list in ERROR 003648. Do not confuse these with the build-time
 # field names CreateLocator takes (POI.PLACE_NAME, PointAddress.HOUSE_NUMBER,
 # and so on); a POI locator's place name feeds the composite's Address slot.
-#
-# in_field_map is REQUIRED — omitting it raises ERROR 000735 — and must cover
-# every one of these for every participant or you get ERROR 003648.
 COMPOSITE_SEARCH_FIELDS = [
     ("Address",      "Address",      100),
     ("Address2",     "Address2",     100),
@@ -104,47 +130,50 @@ RCL_FIELD_MAPPING = [
 
 MLGW_FIELD_MAPPING = [
     'PointAddress.FEATURE_ID MLGW_Unit.OBJECTID',
-    'PointAddress.HOUSE_NUMBER MLGW_Unit.ST_NUM',
-    'PointAddress.STREET_PREFIX_DIR MLGW_Unit.PREDIR',
-    'PointAddress.STREET_PREFIX_TYPE MLGW_Unit.PRETYPE',
-    'PointAddress.STREET_NAME MLGW_Unit.NAME',
-    'PointAddress.STREET_SUFFIX_TYPE MLGW_Unit.TYPE',
-    'PointAddress.STREET_SUFFIX_DIR MLGW_Unit.SUFDIR',
-    'PointAddress.FULL_STREET_NAME MLGW_Unit.ADDRESS',
-    'PointAddress.SUB_ADDRESS_UNIT MLGW_Unit.UNIT_NUM',
-    'PointAddress.SUB_ADDRESS_UNIT_TYPE MLGW_Unit.UNIT_TYPE',
-    'PointAddress.SUB_ADDRESS_LEVEL MLGW_Unit.FLOOR',
-    'PointAddress.SUB_ADDRESS_BUILDING_UNIT MLGW_Unit.BUILDING',
-    'PointAddress.CITY MLGW_Unit.CITY',
-    'PointAddress.SUBREGION MLGW_Unit.COUNTY',
-    'PointAddress.REGION_ABBR MLGW_Unit.STATE',
-    'PointAddress.POSTAL MLGW_Unit.ZIP',
-    'PointAddress.POSTAL_EXT MLGW_Unit.ZIP4',
+    'PointAddress.HOUSE_NUMBER MLGW_Unit.stnum',
+    'PointAddress.STREET_PREFIX_DIR MLGW_Unit.predir',
+    'PointAddress.STREET_PREFIX_TYPE MLGW_Unit.pretype',
+    'PointAddress.STREET_NAME MLGW_Unit.name',
+    'PointAddress.STREET_SUFFIX_TYPE MLGW_Unit.type',
+    'PointAddress.STREET_SUFFIX_DIR MLGW_Unit.sufdir',
+    'PointAddress.FULL_STREET_NAME MLGW_Unit.address',
+    'PointAddress.SUB_ADDRESS_UNIT MLGW_Unit.unit_num',
+    'PointAddress.SUB_ADDRESS_UNIT_TYPE MLGW_Unit.unit_type',
+    'PointAddress.SUB_ADDRESS_LEVEL MLGW_Unit.floor',
+    'PointAddress.SUB_ADDRESS_BUILDING_UNIT MLGW_Unit.building',
+    'PointAddress.CITY MLGW_Unit.city',
+    'PointAddress.SUBREGION MLGW_Unit.county',
+    'PointAddress.REGION_ABBR MLGW_Unit.state',
+    'PointAddress.POSTAL MLGW_Unit.zip',
+    'PointAddress.POSTAL_EXT MLGW_Unit.zip4',
 ]
 
 # ---------------------------------------------------------------------------
-# Derived paths — do not edit below this line unless necessary
+# Context manager
 # ---------------------------------------------------------------------------
 
-LOCATOR_DIR = os.path.join(ROOT_DIR, "Locators")
-LOC_DATA_DIR = os.path.join(LOCATOR_DIR, "Data")
-STAGING_GDB  = os.path.join(LOC_DATA_DIR, "LocatorData.gdb")
-TEMP_DIR     = os.path.join(os.path.expanduser("~"), "AppData", "Local", "Temp")
+@contextmanager
+def _allow_unverified_partner_request():
+    """Silence InsecureRequestWarning for the duration of the block.
 
-SSAP_LAYER_NAME = "AddressPoints"
-RCL_LAYER_NAME  = "RoadCenterlines"
-DIST_LAYER_NAME = "DistanceMarkers"
+    Cause is known and outside our control: this item is shared from another
+    AGOL org via collaboration, so its service lives on that org's instance
+    (services1.arcgis.com/<their org id>). The arcgis library keeps one
+    connection per server and builds a fresh one for a foreign server without
+    inheriting verify_cert from the GIS, so from_layer() issues unverified
+    requests per page. Confirmed with arcgis 2.4.3: verify_cert is True on
+    gis._con and on layer._con (which is the same object), yet the paging
+    requests still warn.
 
-# Local locator names (drive the .loc/.loz filenames on disk)
-LOC_GENERAL_COMPOSITE  = "Composite_General"
-LOC_DISTMRK_COMPOSITE  = "Composite_DistMarkers"
-LOC_MLGW               = "PointAddress_MLGW_Units"
-
-# Published service names — these become part of the service URL.
-# Do NOT rename without coordinating with consuming applications.
-SVC_GENERAL  = "Composite_General"
-SVC_DISTMRKS = "POI_DistanceMarkers"
-SVC_MLGW     = "PointAddress_MLGW_Units"
+    Scoped deliberately — do NOT move this to module level or use
+    urllib3.disable_warnings(), which would also hide unverified requests to
+    our own portal, where an SSL warning WOULD indicate a real problem.
+    """
+    with warnings.catch_warnings():
+        warnings.filterwarnings(
+            "ignore", category=urllib3.exceptions.InsecureRequestWarning
+        )
+        yield
 
 # ---------------------------------------------------------------------------
 # Authentication
@@ -171,6 +200,7 @@ def get_gis(profile: str, url: str, verify_cert: bool = True) -> GIS:
         RuntimeError: If authentication times out or fails.
     """
     result = {"gis": None, "error": None}
+    AUTH_TIMEOUT = 30  # Seconds to wait for GIS authentication before giving up
 
     def _auth():
         try:
@@ -203,14 +233,6 @@ def get_gis(profile: str, url: str, verify_cert: bool = True) -> GIS:
 # ---------------------------------------------------------------------------
 # Helper utilities
 # ---------------------------------------------------------------------------
-
-def _build_keyword_pattern(keywords: list[str]) -> re.Pattern:
-    """Compile a case-insensitive OR pattern from a list of keywords."""
-    return re.compile(
-        r"(" + "|".join(re.escape(k) for k in keywords) + r")",
-        flags=re.IGNORECASE,
-    )
-
 
 def _ensure_gdb(gdb_path: str) -> None:
     """Create a file GDB at *gdb_path* if it does not already exist."""
@@ -356,7 +378,7 @@ def check_hosted_layer(profile: str, item_id: str):
     Returns:
         The portal Item object if found and accessible, otherwise None.
     """
-    url = AGOL_URL if profile == AGOL_PROFILE else PORTAL_URL
+    url = AGOL_URL if profile == AGOL_PROFILE else f"{ENTERPRISE_URL}/portal"
     gis = get_gis(profile=profile, url=url, verify_cert=True)
 
     try:
@@ -395,8 +417,9 @@ def download_files(gdb_name: str, layer_name: str, item_id: str, prof: str) -> N
         if not item:
             raise ValueError(f"Could not find item with ID '{item_id}'.")
 
-        sdf = pd.DataFrame.spatial.from_layer(item.layers[0])   # type: ignore
-        sdf.spatial.set_geometry("SHAPE", sr=2274)
+        with _allow_unverified_partner_request():
+            sdf = pd.DataFrame.spatial.from_layer(item.layers[0])   # type: ignore
+            sdf.spatial.set_geometry("SHAPE", sr=2274)
 
         _ensure_gdb(gdb_path)
         print(f"Saving '{layer_name}' to '{gdb_name}'...")
@@ -677,7 +700,7 @@ def publish_locator(
     """
     sddraft_path = os.path.join(TEMP_DIR, f"{locname}.sddraft")
     sd_path      = os.path.join(TEMP_DIR, f"{locname}.sd")
-    url          = AGOL_URL if profile == AGOL_PROFILE else PORTAL_URL
+    url          = AGOL_URL if profile == AGOL_PROFILE else f"{ENTERPRISE_URL}/portal"
     # verify_cert  = profile == AGOL_PROFILE
     gis          = get_gis(profile=profile, url=url, verify_cert=True)
 
@@ -790,38 +813,35 @@ def publish_locator(
 # Execution
 # ---------------------------------------------------------------------------
 
-
-
-
 def stage_source_data() -> None:
     """Step 1 — copy/download all reference layers into the staging GDB."""
     print("Step 1: Staging source layers for locator builds...\n")
     start = time.time()
 
-    # copy_files(
-    #     source_layer="ROAD",
-    #     source_gdb=SOURCE_GDB,
-    #     dest_layer=RCL_LAYER_NAME,
-    #     dest_gdb=STAGING_GDB,
-    # )
-    # copy_files(
-    #     source_layer="ADDRESS",
-    #     source_gdb=SOURCE_GDB,
-    #     dest_layer=SSAP_LAYER_NAME,
-    #     dest_gdb=STAGING_GDB,
-    # )
+    copy_files(
+        source_layer="ROAD",
+        source_gdb=r"\\sc911-gis01\TCSTransport\Upload\TCSTransport.gdb",
+        dest_layer=RCL_LAYER_NAME,
+        dest_gdb=STAGING_GDB,
+    )
+    copy_files(
+        source_layer="ADDRESS",
+        source_gdb=r"\\sc911-gis01\TCSTransport\Upload\TCSTransport.gdb",
+        dest_layer=SSAP_LAYER_NAME,
+        dest_gdb=STAGING_GDB,
+    )
     copy_files(
             source_layer="DistanceMarkers",
-            source_gdb=r"\\sc911-gis01.int.shelbycounty911.org\GIS\Data\Production.gdb\Trails\DistanceMarkers",
+            source_gdb=r"\\sc911-gis01\GIS\Data\Production.gdb",
             dest_layer=DIST_LAYER_NAME,
             dest_gdb=STAGING_GDB,
         )
-    # download_files(
-    #         gdb_name="LocatorData.gdb",
-    #         layer_name="MLGW_Unit",
-    #         item_id="02fa4cf8772e4ee490bed4951aafb53d",
-    #         prof=AGOL_PROFILE,
-    #     )
+    copy_files(
+            source_layer="MGLW_Units_Results",
+            source_gdb=r"\\sc911-gis01\GIS\Data\Production.gdb",
+            dest_layer=MLGW_LAYER_NAME,
+            dest_gdb=STAGING_GDB,
+        )
 
     print(f"Staging complete. Elapsed: {(time.time() - start) / 60:.2f} min\n")
 
@@ -903,42 +923,42 @@ def build_distance_markers() -> None:
     )
 
 
-# def build_mlgw_units() -> None:
-#     """MLGW unit-level point addresses (FME-preprocessed source)."""
-#     if not create_individual_loc(
-#         layer="MLGW_Units",
-#         locname=LOC_MLGW,
-#         field_mapping=MLGW_FIELD_MAPPING,
-#         locrole="PointAddress",
-#     ):
-#         print(f"Skipping publish of {SVC_MLGW} — build failed.\n")
-#         return
+def build_mlgw_units() -> None:
+    """MLGW unit-level point addresses (FME-preprocessed source)."""
+    if not create_individual_loc(
+        layer="MLGW_Unit",
+        locname=LOC_MLGW,
+        field_mapping=MLGW_FIELD_MAPPING,
+        locrole="PointAddress",
+    ):
+        print(f"Skipping publish of {SVC_MLGW} — build failed.\n")
+        return
 
-#     publish_locator(
-#         profile=PORTAL_PROFILE,
-#         locname=SVC_MLGW,
-#         locdata=locator_path(LOC_MLGW),
-#         desc=(
-#             "Point address locator that finds addresses that have unit information. "
-#             "The reference data was preprocessed via FME and uploaded to Portal, then "
-#             "downloaded to local dirs. Note that only data which matches SC9-1-1 "
-#             "address points is loaded."
-#         ),
-#         batchsize=5000,
-#         sharing="ORG",
-#         hosted_folder="Locators",
-#     )
+    publish_locator(
+        profile=PORTAL_PROFILE,
+        locname=SVC_MLGW,
+        locdata=locator_path(LOC_MLGW),
+        desc=(
+            "Point address locator that finds addresses that have unit information. "
+            "The reference data was preprocessed via FME and uploaded to Portal, then "
+            "downloaded to local dirs. Note that only data which matches SC9-1-1 "
+            "address points is loaded."
+        ),
+        batchsize=5000,
+        sharing="ORG",
+        hosted_folder="Locators",
+    )
 
 
 def main() -> None:
     overall_start = time.time()
 
-    stage_source_data()
+    # stage_source_data()
 
     print("Step 2: Creating/rebuilding and publishing locators...")
-    build_general_composite()
-    build_distance_markers()
-    # build_mlgw_units()
+    # build_general_composite()
+    # build_distance_markers()
+    build_mlgw_units()
 
     print(
         f"Locator rebuild and publishing complete. "
