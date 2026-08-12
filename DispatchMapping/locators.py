@@ -35,12 +35,21 @@ ENTERPRISE_URL = "https://arcgis.shelbycounty911.org"
 AUTH_TIMEOUT = 30  # Seconds to wait for GIS authentication before giving up
 VALID_ROLES = {"PointAddress", "StreetAddress", "POI"}
 ADDRESS_ROLES = {"PointAddress", "StreetAddress"}
+SOURCE_GDB = r"\\sc911-gis01\TCSTransport\Upload\TCSTransport.gdb"
 
 # ---------------------------------------------------------------------------
 # Field mappings
 # ---------------------------------------------------------------------------
 
-ADDRESS_SEARCH_FIELDS = [
+# Search fields a composite exposes. Identical for every participant role —
+# PointAddress, StreetAddress, and POI all present these ten, confirmed from
+# the field list in ERROR 003648. Do not confuse these with the build-time
+# field names CreateLocator takes (POI.PLACE_NAME, PointAddress.HOUSE_NUMBER,
+# and so on); a POI locator's place name feeds the composite's Address slot.
+#
+# in_field_map is REQUIRED — omitting it raises ERROR 000735 — and must cover
+# every one of these for every participant or you get ERROR 003648.
+COMPOSITE_SEARCH_FIELDS = [
     ("Address",      "Address",      100),
     ("Address2",     "Address2",     100),
     ("Address3",     "Address3",     100),
@@ -432,7 +441,7 @@ def copy_files(
             arcpy.management.Delete(dest_fc)
 
         arcpy.management.Copy(in_data=source_fc, out_data=dest_fc)
-        print(f"Copied '{source_fc}' → '{dest_gdb}'")
+        print(f"Copied '{source_fc}' → '{dest_gdb}'\n")
 
     except Exception as exc:
         print(f"Error copying '{source_fc}' to '{dest_gdb}': {exc}")
@@ -540,7 +549,7 @@ def create_individual_loc(
         print(f"[{locname}] Build reported success but .loc/.loz pair is incomplete.")
         return False
 
-    print(f"[{locname}] Created: {loc_path}")
+    print(f"[{locname}] created.\n")
     return True
 
 
@@ -605,38 +614,19 @@ def create_composite_loc(
         "out_composite_address_locator": locator_path(name),
     }
 
-    role_set = set(roles)
-    if role_set <= ADDRESS_ROLES:
-        field_parts = []
-        for out_field, alias, length in ADDRESS_SEARCH_FIELDS:
-            # NOTE: the source side identifies a participant by PATH, not by
-            # its 14-char ref name. Ref names are only for in_address_locators
-            # and in_selection_criteria. Using ref names here yields
-            # ERROR 003648 with every field reported unmapped.
-            sources = ",".join(
-                f"{p},{out_field},0,{length}" for p in paths
-            )
-            header = (
-                f'{out_field} "{alias}" true true false '
-                f"{length} Text 0 0,First,#"
-            )
-            field_parts.append(f"{header},{sources}")
-        kwargs["in_field_map"] = ";".join(field_parts)
-
-    elif len(role_set) == 1:
-        print(f"[{name}] Single {roles[0]} role — letting the tool derive the "
-              "field map.")
-
-    else:
-        print(
-            f"[{name}] Mixed roles {sorted(role_set)} require an explicit "
-            "cross-role field map (e.g. POI's place-name field aliased onto "
-            "the composite Address slot). The non-address search field names "
-            "are not recorded here yet — build a single-role composite, or "
-            "add the role to ADDRESS_SEARCH_FIELDS after confirming its field "
-            "list from an ERROR 003648 message."
+    field_parts = []
+    for out_field, alias, length in COMPOSITE_SEARCH_FIELDS:
+        # Sources identify a participant by PATH, not by its 14-char ref name.
+        sources = ",".join(
+            f"{p},{out_field},0,{length}" for p in paths
         )
-        return False
+        header = (
+            f'{out_field} "{alias}" true true false '
+            f"{length} Text 0 0,First,#"
+        )
+        field_parts.append(f"{header},{sources}")
+
+    kwargs["in_field_map"] = ";".join(field_parts)
 
     if not _delete_locator(name):
         return False
@@ -790,7 +780,7 @@ def publish_locator(
                 print(f"Warning: Could not move item to folder: {folder_exc}")
 
         item.sharing.sharing_level = sharing
-        print(f"Locator '{locname}' published and shared successfully.")
+        print(f"Locator '{locname}' published and shared successfully.\n\n")
 
     except Exception as exc:
         print(f"Error during sharing for '{locname}': {exc}")
@@ -800,7 +790,7 @@ def publish_locator(
 # Execution
 # ---------------------------------------------------------------------------
 
-SOURCE_GDB = r"\\sc911-gis01\TCSTransport\Upload\TCSTransport.gdb"
+
 
 
 def stage_source_data() -> None:
