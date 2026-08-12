@@ -235,10 +235,19 @@ def get_gis(profile: str, url: str, verify_cert: bool = True) -> GIS:
 # ---------------------------------------------------------------------------
 
 def _ensure_gdb(gdb_path: str) -> None:
-    """Create a file GDB at *gdb_path* if it does not already exist."""
+    """Create a file GDB at *gdb_path*, including its parent folder.
+
+    CreateFileGDB requires out_folder_path to exist already and will not
+    create intermediate directories — a missing parent surfaces as
+    ERROR 000732 ("Dataset ... does not exist or is not supported"), which
+    reads like a problem with the GDB rather than the folder.
+    """
+    folder = os.path.dirname(gdb_path)
+    name   = os.path.basename(gdb_path)
+
+    os.makedirs(folder, exist_ok=True)
+
     if not arcpy.Exists(gdb_path):
-        folder = os.path.dirname(gdb_path)
-        name   = os.path.basename(gdb_path)
         arcpy.CreateFileGDB_management(folder, name)
         print(f"Created geodatabase: {gdb_path}")
 
@@ -423,6 +432,7 @@ def download_files(gdb_name: str, layer_name: str, item_id: str, prof: str) -> N
 
         _ensure_gdb(gdb_path)
         print(f"Saving '{layer_name}' to '{gdb_name}'...")
+
         sdf.spatial.to_featureclass(location=fc_path)
         print(f"'{layer_name}' successfully downloaded to '{fc_path}'\n")
 
@@ -953,11 +963,14 @@ def build_mlgw_units() -> None:
 def main() -> None:
     overall_start = time.time()
 
-    # stage_source_data()
+    for d in (LOCATOR_DIR, LOC_DATA_DIR):
+        os.makedirs(d, exist_ok=True)
+
+    stage_source_data()
 
     print("Step 2: Creating/rebuilding and publishing locators...")
-    # build_general_composite()
-    # build_distance_markers()
+    build_general_composite()
+    build_distance_markers()
     build_mlgw_units()
 
     print(
