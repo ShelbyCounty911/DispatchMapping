@@ -179,9 +179,9 @@ def _gis_with_timeout(timeout: int = AUTH_TIMEOUT, **gis_kwargs) -> GIS:
 
     def _auth():
         try:
-            result["gis"] = GIS(**gis_kwargs)
+            result["gis"] = GIS(**gis_kwargs)   # type: ignore
         except Exception as exc:
-            result["error"] = exc
+            result["error"] = exc   # type: ignore
 
     thread = threading.Thread(target=_auth, daemon=True)
     thread.start()
@@ -196,7 +196,7 @@ def _gis_with_timeout(timeout: int = AUTH_TIMEOUT, **gis_kwargs) -> GIS:
     if result["error"] is not None:
         raise RuntimeError(f"Authentication failed: {result['error']}")
 
-    return result["gis"]
+    return result["gis"]    # type: ignore
 
 
 # ~~~~~~ Profile management ~~~~~~ #
