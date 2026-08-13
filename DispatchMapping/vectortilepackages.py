@@ -23,7 +23,7 @@ from arcgis.gis import GIS, SharingLevel
 # ---------------------------------------------------------------------------
 
 ROOT_DIR = "C:\\Automation\\DispatchMapping"
-PROJ_PATH = "E:\\DispatchMapping"  # Different location because of space considerations
+PROJ_PATH = r"\\sc911-gis01\gis\DispatchMapping"  # Different location because of space considerations
 MAX_WORKERS = 8                    # For multithreading - adjust as needed
 AUTH_TIMEOUT = 30                  # Seconds to wait for GIS authentication before giving up
 
@@ -210,13 +210,13 @@ def get_gis(profile: str, url: str, verify_cert: bool = True) -> GIS:
 
     def _auth():
         try:
-            result["gis"] = GIS(
+            result["gis"] = GIS(    # type: ignore
                 url=url,
                 profile=profile,
                 verify_cert=verify_cert,
             )
         except Exception as exc:
-            result["error"] = exc
+            result["error"] = exc   # type: ignore
 
     thread = threading.Thread(target=_auth, daemon=True)
     thread.start()
@@ -233,7 +233,7 @@ def get_gis(profile: str, url: str, verify_cert: bool = True) -> GIS:
             f"Authentication failed for profile '{profile}': {result['error']}"
         )
 
-    return result["gis"]
+    return result["gis"]    # type: ignore
 
 
 # ---------------------------------------------------------------------------
