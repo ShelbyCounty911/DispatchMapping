@@ -468,7 +468,7 @@ def _execute_query_with_retry(layer, where_clause: str, max_retries: int = 3):
                 print(f"Waiting {wait_time} seconds before retrying...")
                 time.sleep(wait_time)
             else:
-                # If it's a different error (e.g., bad SQL, auth failure), raise immediately
+                # If it's a different error (e.g., bad SQL, auth failsure), raise immediately
                 raise exc
     return None
 
@@ -1205,12 +1205,12 @@ def main() -> None:
     for d in (LOCATOR_DIR, LOC_DATA_DIR):
         os.makedirs(d, exist_ok=True)
 
-    # stage_source_data()
+    stage_source_data()
 
     print("Step 2: Creating/rebuilding and publishing locators...")
-    # build_general_composite()
-    # build_distance_markers()
-    # build_mlgw_units()
+    build_general_composite()
+    build_distance_markers()
+    build_mlgw_units()
     build_railroad()
 
     print(
