@@ -512,7 +512,7 @@ def _sanitize_mappings_for_locator(locdata: str, entries: list[str] | str) -> li
                 arcpy.management.CalculateField(
                     in_table=locdata,
                     field=temp_field_name,
-                    expression=f"str(!{field_name}!) if !{field_name}! is not None else ''",
+                    expression = "'Milepost ' + str(!milepost!) if !milepost! is not None else ''",
                     expression_type="PYTHON3"
                 )
             
