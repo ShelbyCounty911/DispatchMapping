@@ -19,6 +19,9 @@ import threading
 from contextlib import contextmanager
 import warnings
 import urllib3
+from pathlib import Path
+from typing import Optional
+from arcgis.features import FeatureLayer
 
 import arcpy
 import pandas as pd
@@ -55,16 +58,12 @@ RCL_LAYER_NAME  = "RoadCenterlines"
 DIST_LAYER_NAME = "DistanceMarkers"
 MLGW_LAYER_NAME = "MLGW_Unit"
 
-# Local locator names (drive the .loc/.loz filenames on disk). Update as needed
-LOC_GENERAL_COMPOSITE  = "Composite_General"
-LOC_DISTMRK_COMPOSITE  = "Composite_DistMarkers"
-LOC_MLGW               = "PointAddress_MLGW_Unit"
-
-# Published service names — these become part of the service URL.
+# Local locator names (drive the .loc/.loz filenames on disk).
 # Do NOT rename without coordinating with consuming applications.
-SVC_GENERAL  = "Composite_General"
-SVC_DISTMRKS = "POI_DistanceMarkers"
-SVC_MLGW     = "PointAddress_MLGWUnits"
+LOC_GENERAL_COMPOSITE  = "Composite_General"
+LOC_DISTMRK_COMPOSITE  = "POI_DistanceMarkers"
+LOC_MLGW               = "PointAddress_MLGWUnits"
+LOC_RAILPOSTS          = "POI_Railposts"
 
 # ---------------------------------------------------------------------------
 # Field mappings
@@ -341,7 +340,7 @@ def _normalize_field_mapping(
     return entries
 
 
-def _check_reference_fields(entries: list[str], fc_path: str, locname: str) -> bool:
+def _check_reference_fields(entries: list[str], fc_path: str|Path, locname: str) -> bool:
     """Confirm each mapped reference field exists in *fc_path* with exact casing.
 
     Reports mismatches; does not correct them. The field mapping is a
@@ -372,6 +371,158 @@ def _check_reference_fields(entries: list[str], fc_path: str, locname: str) -> b
         print(f"    Available: {', '.join(sorted(actual))}")
         return False
     return True
+
+
+def _fetch_layer_paginated(
+    layer: FeatureLayer,
+    where_clause: str = "1=1",
+    chunk_size: int = 2000,
+    delay_between_chunks: float = 1.0,
+    max_retries: int = 3
+) -> pd.DataFrame:
+    """Fetch features in throttled chunks to strictly honor API rate limits.
+
+    Args:
+        layer: FeatureLayer instance to query.
+        where_clause: SQL query for filtering server-side.
+        chunk_size: Number of records to request per API call.
+        delay_between_chunks: Pause (in seconds) between requests to throttle speed.
+        max_retries: Number of retries if a 429 rate limit is encountered.
+
+    Returns:
+        Combined pandas DataFrame (or Spatial DataFrame) of all matching features.
+    """
+    offset = 0
+    all_dfs = []
+    
+    print(f"Beginning paginated query (Chunk Size: {chunk_size})...")
+
+    while True:
+        # Retry loop for individual chunk requests
+        feature_set = None
+        for attempt in range(1, max_retries + 1):
+            try:
+                feature_set = layer.query(
+                    where=where_clause,
+                    result_offset=offset,
+                    result_record_count=chunk_size,
+                    return_geometry=True
+                )
+                break  # Query succeeded, break retry loop
+            except Exception as exc:
+                err_str = str(exc)
+                if "429" in err_str or "quota exceeded" in err_str.lower():
+                    print(f"[429 Quota Exceeded] Offset {offset}, Attempt {attempt}/{max_retries}.")
+                    if attempt == max_retries:
+                        raise exc
+                    print("Pausing 62 seconds for API quota window reset...")
+                    time.sleep(62)
+                else:
+                    raise exc
+
+        # Process the returned batch
+        if not feature_set or not feature_set.features:
+            print("No more features returned. Pagination complete.")
+            break
+
+        chunk_sdf = feature_set.sdf
+        all_dfs.append(chunk_sdf)
+        
+        num_retrieved = len(feature_set.features)
+        print(f"Fetched {num_retrieved} features (Total so far: {offset + num_retrieved})...")
+
+        # If the returned batch is smaller than requested chunk_size, we've hit the end
+        if num_retrieved < chunk_size:
+            break
+
+        # Increment offset and enforce throttle pause
+        offset += num_retrieved
+        time.sleep(delay_between_chunks)
+
+    if not all_dfs:
+        return pd.DataFrame()
+
+    # Concatenate all chunk dataframes together
+    combined_sdf = pd.concat(all_dfs, ignore_index=True)
+    return combined_sdf
+
+
+def _execute_query_with_retry(layer, where_clause: str, max_retries: int = 3):
+    """Executes layer.query with automatic retry logic for HTTP 429 rate limits."""
+    for attempt in range(1, max_retries + 1):
+        try:
+            return layer.query(where=where_clause)
+        except Exception as exc:
+            err_str = str(exc)
+            
+            # Check if this is a 429 Rate Limit error
+            if "429" in err_str or "quota exceeded" in err_str.lower():
+                print(f"[Rate Limited] Attempt {attempt}/{max_retries}: Hit API quota limit.")
+                
+                # If we're on the last attempt, don't wait—just raise
+                if attempt == max_retries:
+                    raise exc
+                
+                # Pause 60 seconds (or slightly more) as suggested by the REST server message
+                wait_time = 62 
+                print(f"Waiting {wait_time} seconds before retrying...")
+                time.sleep(wait_time)
+            else:
+                # If it's a different error (e.g., bad SQL, auth failure), raise immediately
+                raise exc
+    return None
+
+
+def _sanitize_mappings_for_locator(locdata: str, entries: list[str] | str) -> list[str]:
+    """Inspects mapped reference fields. If a mapped field is numeric, 
+    creates a temporary string field and updates the mapping dynamically.
+    """
+    if isinstance(entries, str):
+        entries_list = [e.strip() for e in entries.split(";") if e.strip()]
+    else:
+        entries_list = list(entries)
+
+    # Map existing lower-case field names to their ArcPy field objects
+    existing_fields = {f.name.lower(): f for f in arcpy.ListFields(locdata)}
+    fc_name = os.path.basename(locdata)
+    
+    sanitized_entries = []
+    
+    for entry in entries_list:
+        # Expected entry format: "Role.LOCATOR_FIELD Dataset.field_name"
+        parts = entry.split(" ")
+        if len(parts) != 2:
+            sanitized_entries.append(entry)
+            continue
+            
+        role_part, target_part = parts[0], parts[1]
+        
+        # Extract field name (handles "Railposts.milepost" or just "milepost")
+        field_name = target_part.split(".")[-1]
+        field_obj = existing_fields.get(field_name.lower())
+        
+        # If field is numeric, create a temporary text version
+        if field_obj and field_obj.type in ["Integer", "SmallInteger", "Single", "Double"]:
+            temp_field_name = f"{field_name}_str_temp"
+            
+            # Only add if it doesn't already exist from a previous run
+            if temp_field_name.lower() not in existing_fields:
+                print(f"[Auto-Fix] Field '{field_name}' is {field_obj.type}. Creating temporary string field '{temp_field_name}'...")
+                arcpy.management.AddField(locdata, temp_field_name, "TEXT", field_length=100)
+                arcpy.management.CalculateField(
+                    in_table=locdata,
+                    field=temp_field_name,
+                    expression=f"str(!{field_name}!) if !{field_name}! is not None else ''",
+                    expression_type="PYTHON3"
+                )
+            
+            # Update the mapping entry to use the new string field
+            sanitized_entries.append(f"{role_part} {fc_name}.{temp_field_name}")
+        else:
+            # Field is already String/Text or doesn't exist; keep standard mapping
+            sanitized_entries.append(f"{role_part} {fc_name}.{field_name}")
+
+    return sanitized_entries
 
 # ---------------------------------------------------------------------------
 # Core functions
@@ -405,29 +556,57 @@ def check_hosted_layer(profile: str, item_id: str):
     return None
 
 
-def download_files(gdb_name: str, layer_name: str, item_id: str, prof: str) -> None:
-    """Download a hosted feature layer from AGOL into a local file GDB.
+def download_files(
+    gdb_name: str,
+    layer_name: str,
+    source: str,
+    prof: Optional[str] = None,
+    where_clause: str = "1=1"
+) -> None:
+    """Download a feature layer from AGOL (via Item ID) or a REST Endpoint into a local file GDB.
 
     Uses a spatial DataFrame to fetch and write the layer so that the
     spatial reference is enforced (WKID 2274).
 
     Args:
-        gdb_name:   File name of the destination GDB (e.g. 'LocatorData.gdb').
-        layer_name: Name to give the feature class inside the GDB.
-        item_id:    AGOL item ID of the hosted feature layer to download.
-        prof:       Profile name to authenticate with.
+        gdb_name:     File name of the destination GDB (e.g. 'LocatorData.gdb').
+        layer_name:   Name to give the feature class inside the GDB.
+        source:       AGOL item ID (32-char hex string) OR a direct REST Service URL.
+        prof:         Profile name to authenticate with (required for AGOL Item IDs, optional for public REST endpoints).
+        where_clause: Optional SQL query string to filter incoming features (e.g. "STATE_ABBR = 'TN'").
     """
     gdb_path = os.path.join(LOC_DATA_DIR, gdb_name)
     fc_path  = os.path.join(gdb_path, layer_name)
     arcpy.env.overwriteOutput = True
 
     try:
-        item = check_hosted_layer(prof, item_id)
-        if not item:
-            raise ValueError(f"Could not find item with ID '{item_id}'.")
+        # 1. Determine if `source` is a URL or an AGOL Item ID
+        if source.startswith("http://") or source.startswith("https://"):
+            print("Fetching features directly from REST endpoint...")
+            layer = FeatureLayer(source)
+        else:
+            if not prof:
+                raise ValueError("Authentication profile ('prof') is required when using AGOL item IDs.")
+            
+            item = check_hosted_layer(prof, source)
+            if not item:
+                raise ValueError(f"Could not find item with ID '{source}'.")
+            layer = item.layers[0]
 
+        # 2. Query the server directly with 429 Retry Logic
+        # Fetch data in throttled chunks
         with _allow_unverified_partner_request():
-            sdf = pd.DataFrame.spatial.from_layer(item.layers[0])   # type: ignore
+            sdf = _fetch_layer_paginated(
+                layer=layer,
+                where_clause=where_clause,
+                chunk_size=2000,
+                delay_between_chunks=1.0  # Adjust as needed for strict rate limits
+            )
+
+            if sdf.empty:
+                print(f"[Warning] Query '{where_clause}' returned 0 records from source.")
+                return
+
             sdf.spatial.set_geometry("SHAPE", sr=2274)
 
         _ensure_gdb(gdb_path)
@@ -445,17 +624,19 @@ def copy_files(
     source_gdb: str,
     dest_layer: str,
     dest_gdb: str,
+    where_clause: Optional[str] = None
 ) -> None:
-    """Copy a feature class from one GDB to another (staging helper).
+    """Copy or export a feature class from one GDB/source to a staging GDB.
 
-    If the destination GDB does not exist it is created. An existing
-    destination feature class is deleted before copying.
+    If the destination GDB does not exist it is created. Supports optional 
+    SQL filtering during copying using ExportFeatures.
 
     Args:
         source_layer: Name of the source feature class.
-        source_gdb:   Full path to the source file GDB.
+        source_gdb:   Full path to the source file GDB or Workspace.
         dest_layer:   Name to give the copied feature class.
         dest_gdb:     Full path to the destination file GDB.
+        where_clause: Optional SQL expression to filter features during copy.
     """
     if not arcpy.Exists(source_gdb):
         print(
@@ -466,6 +647,7 @@ def copy_files(
 
     source_fc = os.path.join(source_gdb, source_layer)
     dest_fc   = os.path.join(dest_gdb,   dest_layer)
+    arcpy.env.overwriteOutput = True
 
     try:
         _ensure_gdb(dest_gdb)
@@ -473,8 +655,19 @@ def copy_files(
         if arcpy.Exists(dest_fc):
             arcpy.management.Delete(dest_fc)
 
-        arcpy.management.Copy(in_data=source_fc, out_data=dest_fc)
-        print(f"Copied '{source_fc}' → '{dest_gdb}'\n")
+        if where_clause:
+            print(f"Filtering features with query: {where_clause}")
+            # Use ExportFeatures for filtered staging
+            arcpy.conversion.ExportFeatures(
+                in_features=source_fc,
+                out_features=dest_fc,
+                where_clause=where_clause
+            )
+        else:
+            # Standard direct copy if no SQL query provided
+            arcpy.management.Copy(in_data=source_fc, out_data=dest_fc)
+
+        print(f"Copied '{source_fc}' → '{dest_fc}'\n")
 
     except Exception as exc:
         print(f"Error copying '{source_fc}' to '{dest_gdb}': {exc}")
@@ -509,7 +702,7 @@ def get_local_locator(search_dir: str,
 
 
 def create_individual_loc(
-        layer: str,
+        layer: str|Path,
         locname: str,
         field_mapping: str | list[str],
         locrole: str,
@@ -540,19 +733,26 @@ def create_individual_loc(
     if entries is None:
         return False
 
-    locdata = os.path.join(STAGING_GDB, layer)
+    # Build locdata from string or path input
+    locdata = os.path.join(STAGING_GDB, layer) if isinstance(layer, str) else layer
+
     if not arcpy.Exists(locdata):
-        print(
-            f"[{locname}] Reference data missing: {locdata}\n"
-            "  The source layer was not staged. Check step 1."
-        )
+        print(f"[{locname}] Reference data missing: {locdata}\n"
+            "  The source layer was not staged. Check step 1.")
         return False
 
-    if not _check_reference_fields(entries, locdata, locname):
+    # Ensure locdata is a string path
+    locdata_str = str(locdata)
+
+    if not _check_reference_fields(entries, locdata_str, locname):
         return False
 
     if not _delete_locator(locname):
         return False
+
+    # Dynamic Field Sanitization (converts numeric fields dynamically)
+    safe_entries_list = _sanitize_mappings_for_locator(locdata_str, entries)
+    field_mapping_str = ";".join(safe_entries_list)
 
     loc_path = locator_path(locname)
     print(f"[{locname}] Creating {locrole} locator at '{loc_path}'...")
@@ -561,11 +761,11 @@ def create_individual_loc(
         _release_arcpy_locks()
         arcpy.geocoding.CreateLocator(
             country_code="USA",
-            primary_reference_data=f"{locdata} {locrole}",
-            field_mapping=entries,
+            primary_reference_data=f"'{locdata_str}' {locrole}",
+            field_mapping=field_mapping_str,
             out_locator=loc_path,
             language_code="ENG",
-            precision_type=precision,   # type: ignore
+            precision_type=precision,       # type: ignore
             version_compatibility=version,  # type: ignore
         )
     except arcpy.ExecuteError:
@@ -576,6 +776,13 @@ def create_individual_loc(
         return False
     finally:
         _release_arcpy_locks()
+        # Clean up temporary string fields
+        temp_fields = [f.name for f in arcpy.ListFields(locdata_str) if f.name.endswith("_str_temp")]
+        if temp_fields:
+            try:
+                arcpy.management.DeleteField(locdata_str, temp_fields)
+            except Exception:
+                pass
 
     built_loc, built_loz = get_local_locator(LOCATOR_DIR, locname)
     if not (built_loc and built_loz):
@@ -755,8 +962,8 @@ def publish_locator(
         )
         print(f"Service definition uploaded successfully for '{locname}'.")
 
-    except Exception as exc:
-        arcpy.AddError(f"Error uploading service definition for '{locname}': {exc}")
+    except arcpy.ExecuteError:
+        print(f"ArcPy Execution Error for '{locname}':\n{arcpy.GetMessages(2)}")
         return
 
     finally:
@@ -841,17 +1048,23 @@ def stage_source_data() -> None:
         dest_gdb=STAGING_GDB,
     )
     copy_files(
-            source_layer="DistanceMarkers",
-            source_gdb=r"\\sc911-gis01\GIS\Data\Production.gdb",
-            dest_layer=DIST_LAYER_NAME,
-            dest_gdb=STAGING_GDB,
+        source_layer="DistanceMarkers",
+        source_gdb=r"\\sc911-gis01\GIS\Data\Production.gdb",
+        dest_layer=DIST_LAYER_NAME,
+        dest_gdb=STAGING_GDB,
         )
     copy_files(
-            source_layer="MGLW_Units_Results",
-            source_gdb=r"\\sc911-gis01\GIS\Data\Production.gdb",
-            dest_layer=MLGW_LAYER_NAME,
-            dest_gdb=STAGING_GDB,
+        source_layer="MGLW_Units_Results",
+        source_gdb=r"\\sc911-gis01\GIS\Data\Production.gdb",
+        dest_layer=MLGW_LAYER_NAME,
+        dest_gdb=STAGING_GDB,
         )
+    download_files(
+        gdb_name="LocatorData.gdb",
+        layer_name="Railposts",
+        source="https://services.arcgis.com/xOi1kZaI0eWDREZv/arcgis/rest/services/NTAD_Rail_Mileposts/FeatureServer/0/",
+        where_clause="STCYFIPS IN ('47157', '05035', '28033', '28093', '47047', '47167')"
+    )
 
     print(f"Staging complete. Elapsed: {(time.time() - start) / 60:.2f} min\n")
 
@@ -884,7 +1097,7 @@ def build_general_composite() -> None:
         return
     publish_locator(
         profile=PORTAL_PROFILE,
-        locname=SVC_GENERAL,
+        locname=LOC_GENERAL_COMPOSITE,
         locdata=locator_path(LOC_GENERAL_COMPOSITE),
         desc=(
             "Composite of point and street address locators. "
@@ -921,7 +1134,7 @@ def build_distance_markers() -> None:
     
     publish_locator(
         profile=PORTAL_PROFILE,
-        locname=SVC_DISTMRKS,
+        locname=LOC_DISTMRK_COMPOSITE,
         locdata=locator_path(LOC_DISTMRK_COMPOSITE),
         desc=(
             "Includes different combinations of distance marker "
@@ -941,12 +1154,12 @@ def build_mlgw_units() -> None:
         field_mapping=MLGW_FIELD_MAPPING,
         locrole="PointAddress",
     ):
-        print(f"Skipping publish of {SVC_MLGW} — build failed.\n")
+        print(f"Skipping publish of {LOC_MLGW} — build failed.\n")
         return
 
     publish_locator(
         profile=PORTAL_PROFILE,
-        locname=SVC_MLGW,
+        locname=LOC_MLGW,
         locdata=locator_path(LOC_MLGW),
         desc=(
             "Point address locator that finds addresses that have unit information. "
@@ -960,18 +1173,45 @@ def build_mlgw_units() -> None:
     )
 
 
+def build_railroad() -> None:
+    """Railroad mile posts (and potentially more)"""
+
+    if not create_individual_loc(
+        layer="Railposts",
+        locname=LOC_RAILPOSTS,
+        field_mapping=f"POI.PLACE_NAME {LOC_RAILPOSTS}.milepost",
+        locrole="POI"
+    ):
+        print(f"Skipping publish of ")
+        return
+    
+    publish_locator(
+            profile=PORTAL_PROFILE,
+            locname=LOC_RAILPOSTS,
+            locdata=locator_path(LOC_RAILPOSTS),
+            desc=(
+                "POI Locator that allows for searching of rail posts. The data is coming directly" \
+                "from the Federal Railroad Administration"
+            ),
+            batchsize=5000,
+            sharing="ORG",
+            hosted_folder="Locators",
+        )
+
+
 def main() -> None:
     overall_start = time.time()
 
     for d in (LOCATOR_DIR, LOC_DATA_DIR):
         os.makedirs(d, exist_ok=True)
 
-    stage_source_data()
+    # stage_source_data()
 
     print("Step 2: Creating/rebuilding and publishing locators...")
-    build_general_composite()
-    build_distance_markers()
-    build_mlgw_units()
+    # build_general_composite()
+    # build_distance_markers()
+    # build_mlgw_units()
+    build_railroad()
 
     print(
         f"Locator rebuild and publishing complete. "
