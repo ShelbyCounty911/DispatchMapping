@@ -58,7 +58,7 @@ MLGW_LAYER_NAME = "MLGW_Unit"
 # Local locator names (drive the .loc/.loz filenames on disk). Update as needed
 LOC_GENERAL_COMPOSITE  = "Composite_General"
 LOC_DISTMRK_COMPOSITE  = "Composite_DistMarkers"
-LOC_MLGW               = "PointAddress_MLGW_Unit"
+# LOC_MLGW               = "PointAddress_MLGW_Unit"
 
 # Published service names — these become part of the service URL.
 # Do NOT rename without coordinating with consuming applications.
@@ -937,7 +937,7 @@ def build_mlgw_units() -> None:
     """MLGW unit-level point addresses (FME-preprocessed source)."""
     if not create_individual_loc(
         layer="MLGW_Unit",
-        locname=LOC_MLGW,
+        locname=SVC_MLGW,
         field_mapping=MLGW_FIELD_MAPPING,
         locrole="PointAddress",
     ):
@@ -947,7 +947,7 @@ def build_mlgw_units() -> None:
     publish_locator(
         profile=PORTAL_PROFILE,
         locname=SVC_MLGW,
-        locdata=locator_path(LOC_MLGW),
+        locdata=locator_path(SVC_MLGW),
         desc=(
             "Point address locator that finds addresses that have unit information. "
             "The reference data was preprocessed via FME and uploaded to Portal, then "
@@ -969,8 +969,8 @@ def main() -> None:
     stage_source_data()
 
     print("Step 2: Creating/rebuilding and publishing locators...")
-    build_general_composite()
-    build_distance_markers()
+    # build_general_composite()
+    # build_distance_markers()
     build_mlgw_units()
 
     print(
