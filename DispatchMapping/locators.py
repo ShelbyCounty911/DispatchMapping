@@ -46,7 +46,7 @@ ENTERPRISE_URL = "https://arcgis.shelbycounty911.org"
 # ---------------------------------------------------------------------------
 
 # Roles for matching roles to field mapping
-VALID_ROLES = {"PointAddress", "StreetAddress", "POI"}
+VALID_ROLES = {"PointAddress", "StreetAddress", "POI", "DistanceMarker"}
 
 LOCATOR_DIR = os.path.join(ROOT_DIR, "Locators")
 LOC_DATA_DIR = os.path.join(LOCATOR_DIR, "Data")
@@ -61,14 +61,14 @@ MLGW_LAYER_NAME = "MLGW_Unit"
 # Local locator names (drive the .loc/.loz filenames on disk). Update as needed
 LOC_GENERAL_COMPOSITE  = "Composite_General"
 LOC_DISTMRK_COMPOSITE  = "Composite_DistMarkers"
+LOC_RAILPOSTS          = "POI_Railposts"
 # LOC_MLGW               = "PointAddress_MLGW_Unit"
 
 # Published service names — these become part of the service URL.
 # Do NOT rename without coordinating with consuming applications.
-LOC_GENERAL_COMPOSITE  = "Composite_General"
-LOC_DISTMRK_COMPOSITE  = "POI_DistanceMarkers"
-LOC_MLGW               = "PointAddress_MLGWUnits"
-LOC_RAILPOSTS          = "POI_Railposts"
+SVC_GENERAL  = "Composite_General"
+SVC_DISTMRKS = "POI_DistanceMarkers"
+SVC_MLGW     = "PointAddress_MLGWUnits"
 
 # ---------------------------------------------------------------------------
 # Field mappings
@@ -79,6 +79,8 @@ LOC_RAILPOSTS          = "POI_Railposts"
 # the field list in ERROR 003648. Do not confuse these with the build-time
 # field names CreateLocator takes (POI.PLACE_NAME, PointAddress.HOUSE_NUMBER,
 # and so on); a POI locator's place name feeds the composite's Address slot.
+
+# Primary locators
 COMPOSITE_SEARCH_FIELDS = [
     ("Address",      "Address",      100),
     ("Address2",     "Address2",     100),
@@ -132,6 +134,29 @@ RCL_FIELD_MAPPING = [
     'StreetAddress.POSTAL_RIGHT RoadCenterlines.ZIP_R',
 ]
 
+# Distance Markers
+# IMPORTANT: The L0 here is required for the field mapping to work
+DM_ALT_FIELD_MAPPING = [
+    'AlternateStreetName.STREET_NAME_JOIN_ID L0DistanceMarker_AltNames.nguid',
+    'AlternateStreetName.STREET_NAME L0DistanceMarker_AltNames.name']
+
+DM_HWYMM_FIELD_MAPPING = [
+    'DistanceMarker.FEATURE_ID HwyMileMarkers.nguid',
+    'DistanceMarker.DISTANCE HwyMileMarkers.dm_value',
+    'DistanceMarker.DISTANCE_UNIT HwyMileMarkers.dm_unit',
+    'DistanceMarker.STREET_NAME HwyMileMarkers.dm_rte']
+DM_RAIL_FIELD_MAPPING = [
+    'DistanceMarker.FEATURE_ID Railposts.nguid',
+    'DistanceMarker.DISTANCE Railposts.dm_value',
+    'DistanceMarker.DISTANCE_UNIT Railposts.dm_unit',
+    'DistanceMarker.STREET_NAME Railposts.dm_rte']
+DM_RIVER_FIELD_MAPPING = [
+    'DistanceMarker.FEATURE_ID RiverMileMarkers.nguid',
+    'DistanceMarker.DISTANCE RiverMileMarkers.dm_value',
+    'DistanceMarker.DISTANCE_UNIT RiverMileMarkers.dm_unit',
+    'DistanceMarker.STREET_NAME RiverMileMarkers.dm_rte']
+
+# MLGW
 MLGW_FIELD_MAPPING = [
     'PointAddress.FEATURE_ID MLGW_Unit.OBJECTID',
     'PointAddress.HOUSE_NUMBER MLGW_Unit.stnum',
@@ -517,7 +542,7 @@ def _sanitize_mappings_for_locator(locdata: str, entries: list[str] | str) -> li
                 arcpy.management.CalculateField(
                     in_table=locdata,
                     field=temp_field_name,
-                    expression = "'Milepost ' + str(!milepost!) if !milepost! is not None else ''",
+                    expression=f"str(!{field_name}!) if !{field_name}! is not None else ''",
                     expression_type="PYTHON3"
                 )
             
@@ -711,21 +736,28 @@ def create_individual_loc(
         locname: str,
         field_mapping: str | list[str],
         locrole: str,
+        alt_name_table: str | None = None,
+        alt_field_mapping: list[str] | None = None,
         precision: str = "GLOBAL_HIGH",
         version: str = "CURRENT_VERSION",
+        sanitize_numeric_fields: bool = True,
         ) -> bool:
     """Build a local locator from scratch. Deletes and re-creates every time.
 
     Args:
-        layer:         Staged feature class name inside STAGING_GDB.
-        locname:       Locator name (drives the .loc/.loz filenames).
-        field_mapping: List of "Role.LOCATOR_FIELD Dataset.field" entries, or a
-                       single such string for one-field roles like POI.
-        locrole:       One of VALID_ROLES. Must match the mapping's prefixes.
-        precision:     GLOBAL_HIGH for address roles; GLOBAL_LOW builds faster
-                       and is usually sufficient for small single-field POI
-                       layers.
-        version:       version_compatibility passed to CreateLocator.
+        layer:              Staged feature class name inside STAGING_GDB.
+        locname:            Locator name (drives the .loc/.loz filenames).
+        field_mapping:      List of "Role.LOCATOR_FIELD Dataset.field" entries, or a
+                            single such string for one-field roles like POI.
+        locrole:            One of VALID_ROLES. Must match the mapping's prefixes.
+        alt_name_table:     Alt names table for street address locator. 
+                            Expecting a pair in the following format: str(<table source> <role>)
+        alt_field_mapping   Field mapping for alt name tables. Expecting a list in the following
+                            format: [<role>.<esri default field> <table name>.L<layer index><equivalent source field>]
+        precision:          GLOBAL_HIGH for address roles; GLOBAL_LOW builds faster
+                            and is usually sufficient for small single-field POI
+                            layers.
+        version:            version_compatibility passed to CreateLocator.
 
     Returns:
         True if the locator exists and is usable on return, False otherwise.
@@ -755,21 +787,34 @@ def create_individual_loc(
     if not _delete_locator(locname):
         return False
 
-    # Dynamic Field Sanitization (converts numeric fields dynamically)
-    safe_entries_list = _sanitize_mappings_for_locator(locdata_str, entries)
-    field_mapping_str = ";".join(safe_entries_list)
+    # ArcGIS accepts numeric DistanceMarker fields directly.
+    safe_entries_list = (
+        _sanitize_mappings_for_locator(locdata_str, entries)
+        if sanitize_numeric_fields else entries
+    )
 
     loc_path = locator_path(locname)
     print(f"[{locname}] Creating {locrole} locator at '{loc_path}'...")
+
+    # Quick safeguard to catch configuration issues with alt name tables
+    if alt_name_table is None != alt_field_mapping is None:
+        print(f"Skipping locator creation for {loc_path!r} due to invalid parameters. "
+              f"Alternate name tables must be provided with the corresponding field mapping and viceversa. "
+              f"Current values are:\n"
+              f"- Alternate names table: {alt_name_table!r}\n"
+              f"- Alternate names field mapping: {alt_field_mapping!r}")
+        exit(code=1)
 
     try:
         _release_arcpy_locks()
         arcpy.geocoding.CreateLocator(
             country_code="USA",
-            primary_reference_data=f"'{locdata_str}' {locrole}",
-            field_mapping=field_mapping_str,
+            primary_reference_data=f"{locdata_str} {locrole}",
+            field_mapping=safe_entries_list,
             out_locator=loc_path,
             language_code="ENG",
+            alternatename_tables=alt_name_table,
+            alternate_field_mapping=alt_field_mapping,
             precision_type=precision,       # type: ignore
             version_compatibility=version,  # type: ignore
         )
@@ -1053,23 +1098,29 @@ def stage_source_data() -> None:
         dest_gdb=STAGING_GDB,
     )
     copy_files(
-        source_layer="DistanceMarkers",
-        source_gdb=r"\\sc911-gis01\GIS\Data\Production.gdb",
-        dest_layer=DIST_LAYER_NAME,
-        dest_gdb=STAGING_GDB,
-        )
-    copy_files(
         source_layer="MGLW_Units_Results",
         source_gdb=r"\\sc911-gis01\GIS\Data\Production.gdb",
         dest_layer=MLGW_LAYER_NAME,
         dest_gdb=STAGING_GDB,
         )
     download_files(
-        gdb_name="LocatorData.gdb",
-        layer_name="Railposts",
-        source="https://services.arcgis.com/xOi1kZaI0eWDREZv/arcgis/rest/services/NTAD_Rail_Mileposts/FeatureServer/0/",
-        where_clause="STCYFIPS IN ('47157', '05035', '28033', '28093', '47047', '47167')"
-    )
+            gdb_name="LocatorData.gdb",
+            layer_name="HwyMileMarkers",
+            source="https://services6.arcgis.com/FStub7HlCSCdqoXK/ArcGIS/rest/services/Distance%20Markers/FeatureServer/0",
+            where_clause="DM_Type='Road'"
+        )
+    download_files(
+                gdb_name="LocatorData.gdb",
+                layer_name="Railposts",
+                source="https://services6.arcgis.com/FStub7HlCSCdqoXK/ArcGIS/rest/services/Distance%20Markers/FeatureServer/0",
+                where_clause="DM_Type='Railroad'"
+            )
+    download_files(
+                gdb_name="LocatorData.gdb",
+                layer_name="RiverMileMarkers",
+                source="https://services6.arcgis.com/FStub7HlCSCdqoXK/ArcGIS/rest/services/Distance%20Markers/FeatureServer/0",
+                where_clause="DM_Type='River'"
+            )
 
     print(f"Staging complete. Elapsed: {(time.time() - start) / 60:.2f} min\n")
 
@@ -1117,23 +1168,45 @@ def build_general_composite() -> None:
 def build_distance_markers() -> None:
     """Six single-field POI locators over the distance-marker layer."""
 
-    names = [f"POI_DistMrks{i}" for i in range(1, 7)]
-    ok = True
-    for i, locname in enumerate(names, start=1):
-        ok &= create_individual_loc(
-            layer=DIST_LAYER_NAME,
-            locname=locname,
-            field_mapping=f"POI.PLACE_NAME {DIST_LAYER_NAME}.Label{i}",
-            locrole="POI",
-            precision="GLOBAL_HIGH",
-        )
+    ok = create_individual_loc(
+        layer="HwyMileMarkers",
+        locname="HwyMileMarkers",
+        field_mapping=DM_HWYMM_FIELD_MAPPING,
+        locrole="DistanceMarker",
+        alt_name_table="https://arcgis.shelbycounty911.org/server/rest/services/Hosted/DistanceMarker_AltNames/FeatureServer/0 AlternateStreetName",
+        alt_field_mapping=DM_ALT_FIELD_MAPPING,
+        precision="GLOBAL_EXTRA_HIGH",
+        sanitize_numeric_fields=False)
+
+    ok &= create_individual_loc(
+        layer="Railposts",
+        locname="Railposts",
+        field_mapping=DM_RAIL_FIELD_MAPPING,
+        locrole="DistanceMarker",
+        alt_name_table="https://arcgis.shelbycounty911.org/server/rest/services/Hosted/DistanceMarker_AltNames/FeatureServer/0 AlternateStreetName",
+        alt_field_mapping=DM_ALT_FIELD_MAPPING,
+        precision="GLOBAL_EXTRA_HIGH",
+        sanitize_numeric_fields=False)
+
+    ok &= create_individual_loc(
+            layer="RiverMileMarkers",
+            locname="RiverMileMarkers",
+            field_mapping=DM_RIVER_FIELD_MAPPING,
+            locrole="DistanceMarker",
+            alt_name_table="https://arcgis.shelbycounty911.org/server/rest/services/Hosted/DistanceMarker_AltNames/FeatureServer/0 AlternateStreetName",
+            alt_field_mapping=DM_ALT_FIELD_MAPPING,
+            precision="GLOBAL_EXTRA_HIGH",
+            sanitize_numeric_fields=False)
+    
     if not ok:
         print(f"Skipping {LOC_DISTMRK_COMPOSITE} — one or more children failed.\n")
         return
 
     if not create_composite_loc(
         name=LOC_DISTMRK_COMPOSITE,
-        participants=[(locator_path(n), "POI") for n in names],
+        participants=[(locator_path("HwyMileMarkers"), "DistanceMarker"),
+                      (locator_path("Railposts"), "DistanceMarker"),
+                      (locator_path("RiverMileMarkers"), "DistanceMarker")]
     ):
         return
     
@@ -1159,7 +1232,7 @@ def build_mlgw_units() -> None:
         field_mapping=MLGW_FIELD_MAPPING,
         locrole="PointAddress",
     ):
-        print(f"Skipping publish of {LOC_MLGW} — build failed.\n")
+        print(f"Skipping publish of {SVC_MLGW} — build failed.\n")
         return
 
     publish_locator(
@@ -1178,32 +1251,6 @@ def build_mlgw_units() -> None:
     )
 
 
-def build_railroad() -> None:
-    """Railroad mile posts (and potentially more)"""
-
-    if not create_individual_loc(
-        layer="Railposts",
-        locname=LOC_RAILPOSTS,
-        field_mapping=f"POI.PLACE_NAME {LOC_RAILPOSTS}.milepost",
-        locrole="POI"
-    ):
-        print(f"Skipping publish of ")
-        return
-    
-    publish_locator(
-            profile=PORTAL_PROFILE,
-            locname=LOC_RAILPOSTS,
-            locdata=locator_path(LOC_RAILPOSTS),
-            desc=(
-                "POI Locator that allows for searching of rail posts. The data is coming directly" \
-                "from the Federal Railroad Administration"
-            ),
-            batchsize=5000,
-            sharing="ORG",
-            hosted_folder="Locators",
-        )
-
-
 def main() -> None:
     overall_start = time.time()
 
@@ -1213,10 +1260,9 @@ def main() -> None:
     stage_source_data()
 
     print("Step 2: Creating/rebuilding and publishing locators...")
-    # build_general_composite()
-    # build_distance_markers()
+    build_general_composite()
+    build_distance_markers()
     build_mlgw_units()
-    build_railroad()
 
     print(
         f"Locator rebuild and publishing complete. "
