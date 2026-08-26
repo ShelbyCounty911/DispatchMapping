@@ -1,7 +1,5 @@
-/.vs
 /Locators
 /VectorTilePackages
 /Logs
-/.vscode/settings.json
+.vscode/
 DispatchMapping/__pycache__/
-.vscode/settings.json
