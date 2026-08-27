@@ -14,26 +14,29 @@ For full documentation see: https://github.com/ShelbyCounty911/DispatchMapping
 """
 
 import os
+import sys
 import time
 import threading
+import traceback
 from contextlib import contextmanager
 import warnings
 import urllib3
 from pathlib import Path
-from typing import Optional
 from arcgis.features import FeatureLayer
+import argparse
+import yaml
 
 import arcpy
 import pandas as pd
 from arcgis.gis import GIS
 
-
 # ---------------------------------------------------------------------------
 # Critical parameters — edit as needed
 # ---------------------------------------------------------------------------
 
-# Default dirs
-ROOT_DIR = r"C:\Automation\DispatchMapping"
+# Roles for matching roles to field mapping
+VALID_ROLES = {"PointAddress", "StreetAddress", "POI", "DistanceMarker"}
+ALLOWED_FILE_TYPES = [".shp", ".gpkg"]
 
 # Auth and profile management
 AGOL_PROFILE = "agol"
@@ -41,44 +44,19 @@ PORTAL_PROFILE = "portal"
 AGOL_URL = "https://www.arcgis.com"
 ENTERPRISE_URL = "https://arcgis.shelbycounty911.org"
 
-# ---------------------------------------------------------------------------
-# Derived params — do not edit below this line unless necessary
-# ---------------------------------------------------------------------------
+# Default dirs
+TEMP_DIR = os.path.join(os.path.expanduser("~"), "AppData", "Local", "Temp")
 
-# Roles for matching roles to field mapping
-VALID_ROLES = {"PointAddress", "StreetAddress", "POI", "DistanceMarker"}
-
-LOCATOR_DIR = os.path.join(ROOT_DIR, "Locators")
-LOC_DATA_DIR = os.path.join(LOCATOR_DIR, "Data")
-STAGING_GDB  = os.path.join(LOC_DATA_DIR, "LocatorData.gdb")
-TEMP_DIR     = os.path.join(os.path.expanduser("~"), "AppData", "Local", "Temp")
-
-SSAP_LAYER_NAME = "AddressPoints"
-RCL_LAYER_NAME  = "RoadCenterlines"
-DIST_LAYER_NAME = "DistanceMarkers"
-MLGW_LAYER_NAME = "MLGW_Unit"
-
-# Local locator names (drive the .loc/.loz filenames on disk). Update as needed
-LOC_GENERAL_COMPOSITE  = "Composite_General"
-LOC_DISTMRK_COMPOSITE  = "Composite_DistMarkers"
-LOC_RAILPOSTS          = "POI_Railposts"
-# LOC_MLGW               = "PointAddress_MLGW_Unit"
-
-# Published service names — these become part of the service URL.
-# Do NOT rename without coordinating with consuming applications.
-SVC_GENERAL  = "Composite_General"
-SVC_DISTMRKS = "POI_DistanceMarkers"
-SVC_MLGW     = "PointAddress_MLGWUnits"
-
-# ---------------------------------------------------------------------------
+# -----------------------------------------------------------------------------
 # Field mappings
-# ---------------------------------------------------------------------------
+# -----------------------------------------------------------------------------
 
 # Search fields a composite exposes. Identical for every participant role —
-# PointAddress, StreetAddress, and POI all present these ten, confirmed from
-# the field list in ERROR 003648. Do not confuse these with the build-time
-# field names CreateLocator takes (POI.PLACE_NAME, PointAddress.HOUSE_NUMBER,
-# and so on); a POI locator's place name feeds the composite's Address slot.
+# PointAddress, StreetAddress, DistanceMarker and POI all present these ten, 
+# confirmed from the field list in ERROR 003648. Do not confuse these with 
+# the build-time field names CreateLocator takes (POI.PLACE_NAME, 
+# PointAddress.HOUSE_NUMBER, and so on); a POI locator's place name feeds 
+# the composite's Address slot.
 
 # Primary locators
 COMPOSITE_SEARCH_FIELDS = [
@@ -94,92 +72,22 @@ COMPOSITE_SEARCH_FIELDS = [
     ("CountryCode",  "CountryCode",  100),
 ]
 
-SSAP_FIELD_MAPPING = [
-    'PointAddress.FEATURE_ID AddressPoints.OBJECTID',
-    'PointAddress.HOUSE_NUMBER AddressPoints.STNUM',
-    'PointAddress.STREET_PREFIX_DIR AddressPoints.PREDIR',
-    'PointAddress.STREET_PREFIX_TYPE AddressPoints.PRETYPE',
-    'PointAddress.STREET_NAME AddressPoints.NAME',
-    'PointAddress.STREET_SUFFIX_TYPE AddressPoints.TYPE',
-    'PointAddress.STREET_SUFFIX_DIR AddressPoints.SUFDIR',
-    'PointAddress.FULL_STREET_NAME AddressPoints.ADDRESS',
-    'PointAddress.SUB_ADDRESS_UNIT AddressPoints.UNIT_NUM',
-    'PointAddress.SUB_ADDRESS_UNIT_TYPE AddressPoints.UNIT_TYPE',
-    'PointAddress.SUB_ADDRESS_LEVEL AddressPoints.FLOOR',
-    'PointAddress.SUB_ADDRESS_BUILDING_UNIT AddressPoints.BUILDING',
-    'PointAddress.CITY AddressPoints.CITY',
-    'PointAddress.SUBREGION AddressPoints.COUNTY',
-    'PointAddress.REGION_ABBR AddressPoints.STATE',
-    'PointAddress.POSTAL AddressPoints.ZIP',
-]
-
-RCL_FIELD_MAPPING = [
-    'StreetAddress.FEATURE_ID RoadCenterlines.OBJECTID',
-    'StreetAddress.HOUSE_NUMBER_FROM_LEFT RoadCenterlines.L_F_ADD',
-    'StreetAddress.HOUSE_NUMBER_TO_LEFT RoadCenterlines.L_T_ADD',
-    'StreetAddress.HOUSE_NUMBER_FROM_RIGHT RoadCenterlines.R_F_ADD',
-    'StreetAddress.HOUSE_NUMBER_TO_RIGHT RoadCenterlines.R_T_ADD',
-    'StreetAddress.STREET_PREFIX_DIR RoadCenterlines.PREDIR',
-    'StreetAddress.STREET_PREFIX_TYPE RoadCenterlines.PRETYPE',
-    'StreetAddress.STREET_NAME RoadCenterlines.NAME',
-    'StreetAddress.STREET_SUFFIX_TYPE RoadCenterlines.TYPE',
-    'StreetAddress.STREET_SUFFIX_DIR RoadCenterlines.SUFDIR',
-    'StreetAddress.CITY_LEFT RoadCenterlines.CITY_L',
-    'StreetAddress.CITY_RIGHT RoadCenterlines.CITY_R',
-    'StreetAddress.SUBREGION_LEFT RoadCenterlines.COUNTY_L',
-    'StreetAddress.SUBREGION_RIGHT RoadCenterlines.COUNTY_R',
-    'StreetAddress.REGION_ABBR_LEFT RoadCenterlines.STATE_L',
-    'StreetAddress.REGION_ABBR_RIGHT RoadCenterlines.STATE_R',
-    'StreetAddress.POSTAL_LEFT RoadCenterlines.ZIP_L',
-    'StreetAddress.POSTAL_RIGHT RoadCenterlines.ZIP_R',
-]
-
-# Distance Markers
-# IMPORTANT: The L0 here is required for the field mapping to work
-DM_ALT_FIELD_MAPPING = [
-    'AlternateStreetName.STREET_NAME_JOIN_ID L0DistanceMarker_AltNames.nguid',
-    'AlternateStreetName.STREET_NAME L0DistanceMarker_AltNames.name']
-
-DM_HWYMM_FIELD_MAPPING = [
-    'DistanceMarker.FEATURE_ID HwyMileMarkers.nguid',
-    'DistanceMarker.DISTANCE HwyMileMarkers.dm_value',
-    'DistanceMarker.DISTANCE_UNIT HwyMileMarkers.dm_unit',
-    'DistanceMarker.STREET_NAME HwyMileMarkers.dm_rte']
-DM_RAIL_FIELD_MAPPING = [
-    'DistanceMarker.FEATURE_ID Railposts.nguid',
-    'DistanceMarker.DISTANCE Railposts.dm_value',
-    'DistanceMarker.DISTANCE_UNIT Railposts.dm_unit',
-    'DistanceMarker.STREET_NAME Railposts.dm_rte']
-DM_RIVER_FIELD_MAPPING = [
-    'DistanceMarker.FEATURE_ID RiverMileMarkers.nguid',
-    'DistanceMarker.DISTANCE RiverMileMarkers.dm_value',
-    'DistanceMarker.DISTANCE_UNIT RiverMileMarkers.dm_unit',
-    'DistanceMarker.STREET_NAME RiverMileMarkers.dm_rte']
-
-# MLGW
-MLGW_FIELD_MAPPING = [
-    'PointAddress.FEATURE_ID MLGW_Unit.OBJECTID',
-    'PointAddress.HOUSE_NUMBER MLGW_Unit.stnum',
-    'PointAddress.STREET_PREFIX_DIR MLGW_Unit.predir',
-    'PointAddress.STREET_PREFIX_TYPE MLGW_Unit.pretype',
-    'PointAddress.STREET_NAME MLGW_Unit.name',
-    'PointAddress.STREET_SUFFIX_TYPE MLGW_Unit.type',
-    'PointAddress.STREET_SUFFIX_DIR MLGW_Unit.sufdir',
-    'PointAddress.FULL_STREET_NAME MLGW_Unit.address',
-    'PointAddress.SUB_ADDRESS_UNIT MLGW_Unit.unit_num',
-    'PointAddress.SUB_ADDRESS_UNIT_TYPE MLGW_Unit.unit_type',
-    'PointAddress.SUB_ADDRESS_LEVEL MLGW_Unit.floor',
-    'PointAddress.SUB_ADDRESS_BUILDING_UNIT MLGW_Unit.building',
-    'PointAddress.CITY MLGW_Unit.city',
-    'PointAddress.SUBREGION MLGW_Unit.county',
-    'PointAddress.REGION_ABBR MLGW_Unit.state',
-    'PointAddress.POSTAL MLGW_Unit.zip',
-    'PointAddress.POSTAL_EXT MLGW_Unit.zip4',
-]
-
 # ---------------------------------------------------------------------------
-# Context manager
+# Context manager and small helpers
 # ---------------------------------------------------------------------------
+
+@contextmanager
+def _timed(label: str):
+    """Print '<label>... took X minutes and Y seconds' around a block."""
+    start = time.perf_counter()
+    try:
+        yield
+    finally:
+        elapsed = time.perf_counter() - start
+        print("~~~~~~")
+        print(f"{label} took {_format_duration(elapsed)}", file=sys.stderr)
+        print("~~~~~~\n")
+
 
 @contextmanager
 def _allow_unverified_partner_request():
@@ -204,80 +112,88 @@ def _allow_unverified_partner_request():
         )
         yield
 
-# ---------------------------------------------------------------------------
-# Authentication
-# ---------------------------------------------------------------------------
 
-def get_gis(profile: str, url: str, verify_cert: bool = True) -> GIS:
-    """Authenticate to ArcGIS with a timeout to prevent hanging on missing
-    or expired profiles.
+def _format_duration(seconds: float) -> str:
+    """Format a duration as 'X minutes and Y seconds' (or just seconds if under a minute)."""
+    total_seconds = int(round(seconds))
+    minutes, secs = divmod(total_seconds, 60)
+    if minutes == 0:
+        return f"{secs} second{'s' if secs != 1 else ''}"
+    return (
+        f"{minutes} minute{'s' if minutes != 1 else ''} "
+        f"and {secs} second{'s' if secs != 1 else ''}"
+    )
 
-    GIS(profile=...) will hang waiting for interactive input if the profile
-    is missing or expired. Running it in a daemon thread and joining with a
-    timeout ensures the script fails fast in non-interactive or scheduled
-    contexts instead of blocking forever.
+
+def _normalize_url(source: str) -> str:
+    """
+    Normalize the input URL to avoid issues downstream.
 
     Args:
-        profile:     Saved ArcGIS profile name.
-        url:         Portal or AGOL URL.
-        verify_cert: Whether to verify SSL certificates.
-
-    Returns:
-        GIS: An authenticated GIS object.
-
-    Raises:
-        RuntimeError: If authentication times out or fails.
+        source: incoming URL
     """
-    result = {"gis": None, "error": None}
-    AUTH_TIMEOUT = 30  # Seconds to wait for GIS authentication before giving up
+    fixed_source = source
 
-    def _auth():
-        try:
-            result["gis"] = GIS(    # type: ignore
-                url=url,
-                profile=profile,
-                verify_cert=verify_cert,
-            )
-        except Exception as exc:
-            result["error"] = exc   # type: ignore
+    if str(source).startswith("http") and "rest" in str(source):
+        if not str(source)[-2].endswith("/") and not str(source)[-1].isdigit():
+            print(f"Warning: source URL of {source!r} does not include the "
+                f"layer index. Adding the default of '0' and procceeding. "
+                f"Update the URL in the config if this does not work")
+            fixed_source = f"{source}/0"
 
-    thread = threading.Thread(target=_auth, daemon=True)
-    thread.start()
-    thread.join(timeout=AUTH_TIMEOUT)
-
-    if thread.is_alive():
-        raise RuntimeError(
-            f"Authentication timed out after {AUTH_TIMEOUT}s for profile '{profile}'. "
-            "The profile may be missing or expired. Re-run setup_connections.py "
-            "to create or refresh the profile."
-        )
-    if result["error"] is not None:
-        raise RuntimeError(
-            f"Authentication failed for profile '{profile}': {result['error']}"
-        )
-
-    return result["gis"]    # type: ignore
+    return fixed_source
 
 
-# ---------------------------------------------------------------------------
-# Helper utilities
-# ---------------------------------------------------------------------------
+def _resolve_paths(cfg: dict, base_dir: Path) -> dict:
+    """Recursively resolve relative paths in the config against base_dir."""
+    def fix(v):
+        if isinstance(v, str):
+            # URLs: leave alone
+            if "://" in v:
+                return v
+            # File-ish strings: resolve relative paths
+            if v.endswith((".yaml", ".yml", ".gpkg", ".gdb", ".shp")) or v.startswith(("./", "../", ".\\", "..\\")):
+                p = Path(v)
+                return str(p if p.is_absolute() else (base_dir / p).resolve())
+        if isinstance(v, dict):
+            return {k: fix(x) for k, x in v.items()}
+        if isinstance(v, list):
+            return [fix(x) for x in v]
+        return v
+    return fix(cfg) # type: ignore
 
-def _ensure_gdb(gdb_path: str) -> None:
-    """Create a file GDB at *gdb_path*, including its parent folder.
 
-    CreateFileGDB requires out_folder_path to exist already and will not
-    create intermediate directories — a missing parent surfaces as
-    ERROR 000732 ("Dataset ... does not exist or is not supported"), which
-    reads like a problem with the GDB rather than the folder.
+def _ensure_gdb(path: Path) -> None:
     """
-    folder = os.path.dirname(gdb_path)
-    name   = os.path.basename(gdb_path)
+    Ensures that a File Geodatabase exists for a given dataset/layer path.
+    """
+    path_obj = Path(path)
 
-    os.makedirs(folder, exist_ok=True)
+    # Walk up the parents until we find the .gdb directory
+    gdb_path = None
+    if path_obj.suffix.lower() == ".gdb":
+        gdb_path = path_obj
+    else:
+        for parent in path_obj.parents:
+            if parent.suffix.lower() == ".gdb":
+                gdb_path = parent
+                break
 
-    if not arcpy.Exists(gdb_path):
-        arcpy.CreateFileGDB_management(folder, name)
+    if not gdb_path:
+        raise ValueError(f"No .gdb folder found in path: {path}")
+
+    # Parent directory where the .gdb lives (e.g., ...\Data)
+    out_folder = gdb_path.parent
+    
+    # Name of the geodatabase (e.g., LocatorData or LocatorData.gdb)
+    gdb_name = gdb_path.stem  
+
+    # Create parent folder if missing
+    os.makedirs(out_folder, exist_ok=True)
+
+    # Check and create GDB if missing
+    if not arcpy.Exists(str(gdb_path)):
+        arcpy.CreateFileGDB_management(out_folder_path=out_folder, out_name=gdb_name)
         print(f"Created geodatabase: {gdb_path}")
 
 
@@ -294,27 +210,21 @@ def _release_arcpy_locks() -> None:
     arcpy.env.overwriteOutput = True
 
 
-def locator_path(locname: str) -> str:
-    """Full path to a locator's .loc file in LOCATOR_DIR."""
-    return os.path.join(LOCATOR_DIR, f"{locname}.loc")
-
-
-def _delete_locator(locname: str) -> bool:
-    """Remove a locator's .loc/.loz pair from LOCATOR_DIR.
+def _delete_locator(locname: str, path: Path) -> bool:
+    """Remove a locator's .loc/.loz pair from path.
 
     Uses arcpy.management.Delete so the whole locator is removed as a unit —
     os.remove on the .loc leaves the .loz orphaned, which then confuses the
     next run's existence check.
     """
-    loc_path = locator_path(locname)
     try:
-        if arcpy.Exists(loc_path):
-            arcpy.management.Delete(loc_path)
+        if arcpy.Exists(path):
+            arcpy.management.Delete(path)
     except Exception as exc:
         print(f"[{locname}] arcpy.Delete failed ({exc}); falling back to os.remove.")
 
     # Sweep any residue arcpy left behind.
-    base = os.path.splitext(loc_path)[0]
+    base = os.path.splitext(path)[0]
     for ext in (".loc", ".loz", ".loc.xml"):
         stray = base + ext
         if os.path.exists(stray):
@@ -327,80 +237,45 @@ def _delete_locator(locname: str) -> bool:
 
 
 def _normalize_field_mapping(
-    field_mapping: str | list[str],
+    field_mapping: dict,
     locrole: str,
-    locname: str,
-) -> list[str] | None:
-    """Coerce a field mapping to a list of entries and check it against *locrole*.
-
-    Accepts either a list of "Role.LOCATOR_FIELD Dataset.field" entries (the
-    address roles, which map many fields) or a single such string (POI, which
-    typically maps only PLACE_NAME). CreateLocator takes either form, but
-    normalizing here means the role check and the reference-field check below
-    only have one shape to handle.
-
-    Returns:
-        The entries as a list, or None if the mapping is empty or its role
-        prefixes disagree with *locrole*.
+    locsource: str,
+    type: str,
+) -> list[str]:
     """
-    if isinstance(field_mapping, str):
-        entries = [e.strip() for e in field_mapping.split(";") if e.strip()]
-    else:
-        entries = [str(e).strip() for e in field_mapping if str(e).strip()]
-
-    if not entries:
-        print(f"[{locname}] Empty field mapping.")
-        return None
-
-    for entry in entries:
-        if "." not in entry or " " not in entry:
-            print(
-                f"[{locname}] Malformed field mapping entry: {entry!r}\n"
-                "  Expected 'Role.LOCATOR_FIELD Dataset.field'."
-            )
-            return None
-        prefix = entry.split(".", 1)[0]
-        if prefix != locrole:
-            print(
-                f"[{locname}] Field mapping declares role {prefix!r} but the "
-                f"locator role is {locrole!r}: {entry!r}"
-            )
-            return None
-
-    return entries
-
-
-def _check_reference_fields(entries: list[str], fc_path: str|Path, locname: str) -> bool:
-    """Confirm each mapped reference field exists in *fc_path* with exact casing.
-
-    Reports mismatches; does not correct them. The field mapping is a
-    declaration, so a mismatch means either it is stale or upstream renamed
-    something, and both need a decision. Casing has changed under us before
-    (AGOL: Label1 -> LABEL1), which otherwise fails as an opaque
-    "cannot open locator".
+    PENDING
     """
-    actual = {f.name for f in arcpy.ListFields(fc_path)}
-    ci = {n.upper(): n for n in actual}
-    problems = []
+    field_map = []
+    if field_mapping:
+        if type.lower() in ["primary", "prim", "main"]:
+            for dest, src in field_mapping.items():
+                field_map.append([f"{locrole}.{dest} {locsource}.{src}"])
 
-    for entry in entries:
-        ref_field = entry.split()[1].split(".", 1)[1]
-        if ref_field in actual:
-            continue
-        near = ci.get(ref_field.upper())
-        problems.append(
-            f"{ref_field!r} — casing is now {near!r}" if near
-            else f"{ref_field!r} — no such field"
-        )
+        if not isinstance(field_mapping, dict):
+            print(f"Expecting a dict mapping that is maintained in the yaml "
+                f"config as 'LOCATOR FIELD: incoming_field' for each entry.\n"
+                f"Examples:\n"
+                f"FEATURE_ID: nguid\n"
+                f"STREET_NAME: name\n"
+                f"The values provided are: {field_mapping}.\n"
+                f"Skipping locator creation...")
+            return
 
-    if problems:
-        print(f"[{locname}] Field mapping does not match "
-              f"{os.path.basename(fc_path)}:")
-        for p in problems:
-            print(f"    {p}")
-        print(f"    Available: {', '.join(sorted(actual))}")
-        return False
-    return True
+        elif type.lower() in ["secondary", "sec", "alternate", "alt", "alternative"]:
+            for dest, src in field_mapping.items():
+                field_map.append([f"{locrole}.{dest} L0{locsource}.{src}"])
+
+            if not isinstance(field_mapping, dict):
+                print(f"Expecting a dict mapping that is maintained in the yaml "
+                    f"config as 'LOCATOR FIELD: incoming_field' for each entry.\n"
+                    f"Examples:\n"
+                    f"FEATURE_ID: nguid\n"
+                    f"STREET_NAME: name\n"
+                    f"The values provided are: {field_mapping}.\n"
+                    f"Skipping locator creation...")
+                return
+
+    return field_map
 
 
 def _fetch_layer_paginated(
@@ -425,7 +300,7 @@ def _fetch_layer_paginated(
     offset = 0
     all_dfs = []
     
-    print(f"Beginning paginated query (Chunk Size: {chunk_size})...")
+    # print(f"Beginning paginated query (Chunk Size: {chunk_size})...")
 
     while True:
         # Retry loop for individual chunk requests
@@ -477,88 +352,8 @@ def _fetch_layer_paginated(
     return combined_sdf
 
 
-def _execute_query_with_retry(layer, where_clause: str, max_retries: int = 3):
-    """Executes layer.query with automatic retry logic for HTTP 429 rate limits."""
-    for attempt in range(1, max_retries + 1):
-        try:
-            return layer.query(where=where_clause)
-        except Exception as exc:
-            err_str = str(exc)
-            
-            # Check if this is a 429 Rate Limit error
-            if "429" in err_str or "quota exceeded" in err_str.lower():
-                print(f"[Rate Limited] Attempt {attempt}/{max_retries}: Hit API quota limit.")
-                
-                # If we're on the last attempt, don't wait—just raise
-                if attempt == max_retries:
-                    raise exc
-                
-                # Pause 60 seconds (or slightly more) as suggested by the REST server message
-                wait_time = 62 
-                print(f"Waiting {wait_time} seconds before retrying...")
-                time.sleep(wait_time)
-            else:
-                # If it's a different error (e.g., bad SQL, auth failsure), raise immediately
-                raise exc
-    return None
-
-
-def _sanitize_mappings_for_locator(locdata: str, entries: list[str] | str) -> list[str]:
-    """Inspects mapped reference fields. If a mapped field is numeric, 
-    creates a temporary string field and updates the mapping dynamically.
-    """
-    if isinstance(entries, str):
-        entries_list = [e.strip() for e in entries.split(";") if e.strip()]
-    else:
-        entries_list = list(entries)
-
-    # Map existing lower-case field names to their ArcPy field objects
-    existing_fields = {f.name.lower(): f for f in arcpy.ListFields(locdata)}
-    fc_name = os.path.basename(locdata)
-    
-    sanitized_entries = []
-    
-    for entry in entries_list:
-        # Expected entry format: "Role.LOCATOR_FIELD Dataset.field_name"
-        parts = entry.split(" ")
-        if len(parts) != 2:
-            sanitized_entries.append(entry)
-            continue
-            
-        role_part, target_part = parts[0], parts[1]
-        
-        # Extract field name (handles "Railposts.milepost" or just "milepost")
-        field_name = target_part.split(".")[-1]
-        field_obj = existing_fields.get(field_name.lower())
-        
-        # If field is numeric, create a temporary text version
-        if field_obj and field_obj.type in ["Integer", "SmallInteger", "Single", "Double"]:
-            temp_field_name = f"{field_name}_str_temp"
-            
-            # Only add if it doesn't already exist from a previous run
-            if temp_field_name.lower() not in existing_fields:
-                print(f"[Auto-Fix] Field '{field_name}' is {field_obj.type}. Creating temporary string field '{temp_field_name}'...")
-                arcpy.management.AddField(locdata, temp_field_name, "TEXT", field_length=100)
-                arcpy.management.CalculateField(
-                    in_table=locdata,
-                    field=temp_field_name,
-                    expression=f"str(!{field_name}!) if !{field_name}! is not None else ''",
-                    expression_type="PYTHON3"
-                )
-            
-            # Update the mapping entry to use the new string field
-            sanitized_entries.append(f"{role_part} {fc_name}.{temp_field_name}")
-        else:
-            # Field is already String/Text or doesn't exist; keep standard mapping
-            sanitized_entries.append(f"{role_part} {fc_name}.{field_name}")
-
-    return sanitized_entries
-
-# ---------------------------------------------------------------------------
-# Core functions
-# ---------------------------------------------------------------------------
-
-def check_hosted_layer(profile: str, item_id: str):
+# PENDING, NOTE: currently unused, but planned
+def _check_hosted_layer(profile: str, item_id: str):
     """Verify that a hosted feature layer exists and is accessible.
 
     Args:
@@ -569,7 +364,7 @@ def check_hosted_layer(profile: str, item_id: str):
         The portal Item object if found and accessible, otherwise None.
     """
     url = AGOL_URL if profile == AGOL_PROFILE else f"{ENTERPRISE_URL}/portal"
-    gis = get_gis(profile=profile, url=url, verify_cert=True)
+    gis = _get_gis(profile=profile, url=url, verify_cert=True)
 
     try:
         item = gis.content.get(item_id)
@@ -586,124 +381,7 @@ def check_hosted_layer(profile: str, item_id: str):
     return None
 
 
-def download_files(
-    gdb_name: str,
-    layer_name: str,
-    source: str,
-    prof: Optional[str] = None,
-    where_clause: str = "1=1"
-) -> None:
-    """Download a feature layer from AGOL (via Item ID) or a REST Endpoint into a local file GDB.
-
-    Uses a spatial DataFrame to fetch and write the layer so that the
-    spatial reference is enforced (WKID 2274).
-
-    Args:
-        gdb_name:     File name of the destination GDB (e.g. 'LocatorData.gdb').
-        layer_name:   Name to give the feature class inside the GDB.
-        source:       AGOL item ID (32-char hex string) OR a direct REST Service URL.
-        prof:         Profile name to authenticate with (required for AGOL Item IDs, optional for public REST endpoints).
-        where_clause: Optional SQL query string to filter incoming features (e.g. "STATE_ABBR = 'TN'").
-    """
-    gdb_path = os.path.join(LOC_DATA_DIR, gdb_name)
-    fc_path  = os.path.join(gdb_path, layer_name)
-    arcpy.env.overwriteOutput = True
-
-    try:
-        # 1. Determine if `source` is a URL or an AGOL Item ID
-        if source.startswith("http://") or source.startswith("https://"):
-            print("Fetching features directly from REST endpoint...")
-            layer = FeatureLayer(source)
-        else:
-            if not prof:
-                raise ValueError("Authentication profile ('prof') is required when using AGOL item IDs.")
-            
-            item = check_hosted_layer(prof, source)
-            if not item:
-                raise ValueError(f"Could not find item with ID '{source}'.")
-            layer = item.layers[0]
-
-        # 2. Query the server directly with 429 Retry Logic
-        # Fetch data in throttled chunks
-        with _allow_unverified_partner_request():
-            sdf = _fetch_layer_paginated(
-                layer=layer,
-                where_clause=where_clause,
-                chunk_size=2000,
-                delay_between_chunks=1.0  # Adjust as needed for strict rate limits
-            )
-
-            if sdf.empty:
-                print(f"[Warning] Query '{where_clause}' returned 0 records from source.")
-                return
-
-            sdf.spatial.set_geometry("SHAPE", sr=2274)
-
-        _ensure_gdb(gdb_path)
-        print(f"Saving '{layer_name}' to '{gdb_name}'...")
-
-        sdf.spatial.to_featureclass(location=fc_path)
-        print(f"'{layer_name}' successfully downloaded to '{fc_path}'\n")
-
-    except Exception as exc:
-        print(f"[Download Error] {exc}")
-
-
-def copy_files(
-    source_layer: str,
-    source_gdb: str,
-    dest_layer: str,
-    dest_gdb: str,
-    where_clause: Optional[str] = None
-) -> None:
-    """Copy or export a feature class from one GDB/source to a staging GDB.
-
-    If the destination GDB does not exist it is created. Supports optional 
-    SQL filtering during copying using ExportFeatures.
-
-    Args:
-        source_layer: Name of the source feature class.
-        source_gdb:   Full path to the source file GDB or Workspace.
-        dest_layer:   Name to give the copied feature class.
-        dest_gdb:     Full path to the destination file GDB.
-        where_clause: Optional SQL expression to filter features during copy.
-    """
-    if not arcpy.Exists(source_gdb):
-        print(
-            f"'{source_gdb}' does not exist. "
-            "Source data must exist in order to proceed."
-        )
-        return
-
-    source_fc = os.path.join(source_gdb, source_layer)
-    dest_fc   = os.path.join(dest_gdb,   dest_layer)
-    arcpy.env.overwriteOutput = True
-
-    try:
-        _ensure_gdb(dest_gdb)
-
-        if arcpy.Exists(dest_fc):
-            arcpy.management.Delete(dest_fc)
-
-        if where_clause:
-            print(f"Filtering features with query: {where_clause}")
-            # Use ExportFeatures for filtered staging
-            arcpy.conversion.ExportFeatures(
-                in_features=source_fc,
-                out_features=dest_fc,
-                where_clause=where_clause
-            )
-        else:
-            # Standard direct copy if no SQL query provided
-            arcpy.management.Copy(in_data=source_fc, out_data=dest_fc)
-
-        print(f"Copied '{source_fc}' → '{dest_fc}'\n")
-
-    except Exception as exc:
-        print(f"Error copying '{source_fc}' to '{dest_gdb}': {exc}")
-
-
-def get_local_locator(search_dir: str, 
+def _get_local_locator(search_dir: Path, 
                       locname: str) -> tuple[str | None, str | None]:
     """Search *search_dir* recursively for a locator's .loc and .loz files.
 
@@ -729,76 +407,206 @@ def get_local_locator(search_dir: str,
             break  # found both — no need to keep walking
 
     return loc_path, loz_path
+    
+# ---------------------------------------------------------------------------
+# Authentication
+# ---------------------------------------------------------------------------
+
+def _get_gis(profile: str, url: str, verify_cert: bool = True) -> GIS:
+    """Authenticate to ArcGIS with a timeout to prevent hanging on missing
+    or expired profiles.
+
+    GIS(profile=...) will hang waiting for interactive input if the profile
+    is missing or expired. Running it in a daemon thread and joining with a
+    timeout ensures the script fails fast in non-interactive or scheduled
+    contexts instead of blocking forever.
+
+    Args:
+        profile:     Saved ArcGIS profile name.
+        url:         Portal or AGOL URL.
+        verify_cert: Whether to verify SSL certificates.
+
+    Returns:
+        GIS: An authenticated GIS object.
+
+    Raises:
+        RuntimeError: If authentication times out or fails.
+    """
+    result = {"gis": None, "error": None}
+    AUTH_TIMEOUT = 30  # Seconds to wait for GIS authentication before giving up
+
+    def _auth():
+        try:
+            result["gis"] = GIS(    # type: ignore
+                url=url,
+                profile=profile,
+                verify_cert=verify_cert,
+            )
+        except Exception as exc:
+            result["error"] = exc   # type: ignore
+
+    thread = threading.Thread(target=_auth, daemon=True)
+    thread.start()
+    thread.join(timeout=AUTH_TIMEOUT)
+
+    if thread.is_alive():
+        raise RuntimeError(
+            f"Authentication timed out after {AUTH_TIMEOUT}s for profile '{profile}'. "
+            "The profile may be missing or expired. Re-run setup_connections.py "
+            "to create or refresh the profile."
+        )
+    if result["error"] is not None:
+        raise RuntimeError(
+            f"Authentication failed for profile '{profile}': {result['error']}"
+        ) from result["error"]
+
+    return result["gis"]    # type: ignore
+
+# ---------------------------------------------------------------------------
+# Core functions
+# ---------------------------------------------------------------------------
+
+def fetch_source(
+        source: str | Path,
+        dest: Path,
+        profile: str | None = None,
+        where_clause: str = "1=1",
+) -> None:
+    """
+    Fetch source data and output it in a destination dir or layer.
+    Dynamically determines what to do based on the args provided.
+    
+    For example: if 'destination' ends in a folder, write as a shapefile; but
+    if it ends in *.gdb\\<layer name>, write to gdb
+
+    Args:
+        source: REST endpoint or path where the source data lives
+        destination: where the cached data will live
+        profile: optional profile to use for authentication if needed
+        where_clause: where clause to use for filtering imports. Useful for
+            REST sources
+    """
+    arcpy.env.overwriteOutput = True
+
+    # PENDING: account for itemids as the source
+    # PENDING: account for authentication
+
+    # Defensively create destination gdb if it does not already exist
+    _ensure_gdb(dest)
+
+    # ---- Option 1: URL sources ----------------------------------------------
+    if str(source).startswith("http") and "rest" in str(source):
+
+        # Quick warning about http
+        if not str(source).startswith("https"):
+            print(f"Warning: source URL of {source!r} is not secure. "
+                f"Be sure to trust the source before continuing")
+
+        fixed_url = _normalize_url(str(source))
+        try:
+            print(f"Downloading {fixed_url}...")
+            # Fetch data in throttled chunks
+            with _allow_unverified_partner_request():
+                sdf = _fetch_layer_paginated(
+                    layer=FeatureLayer(fixed_url),
+                    where_clause=where_clause,
+                    chunk_size=2000,
+                    delay_between_chunks=1.0)
+                
+                if sdf.empty:
+                    print(f"[Warning] Query '{where_clause}' returned 0 "
+                          f"records from source.")
+                    return
+                
+                sdf.spatial.set_geometry("SHAPE", sr=2274)
+
+                sdf.spatial.to_featureclass(location=dest)
+                print(f"Successfully fetched {dest}\n")
+
+        except Exception as e:
+            print(f"Error fetching data from {fixed_url!r}")
+
+    # ---- Option 2: Local sources --------------------------------------------
+    else:
+        source = Path(source)
+
+        # ~~~~ 2.1: File Geodatabase (GDB) ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+        if source.parent.suffix.lower() == ".gdb" and not source.suffix:
+            print(f"Copying {source!r}...")
+
+            # Exit early if the source gdb does not exist 
+            if not arcpy.Exists(str(source)):
+                print(
+                    f"'{source}' does not exist. "
+                    "Source data must exist in order to proceed.")
+                return
+            try:                       
+                if arcpy.Exists(str(dest)):
+                    arcpy.management.Delete(str(dest))
+        
+                if where_clause:
+                    # print(f"Filtering features with query: {where_clause}")
+                    # Use ExportFeatures for filtered staging
+                    arcpy.conversion.ExportFeatures(
+                        in_features=str(source),
+                        out_features=str(dest),
+                        where_clause=where_clause)
+                else:
+                    # Standard direct copy if no SQL query provided
+                    arcpy.management.Copy(
+                        in_data=str(source),
+                        out_data=str(dest))
+        
+                print(f"Copied '{source.name}' --> '{dest.name}'")
+            
+            except Exception as exc:
+                print(f"Error copying {source.name!r} to "
+                      f"{dest.name!r}: {exc}")
+        
+        # ~~~~ 2.2: Single file types ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+        elif source.suffix in ALLOWED_FILE_TYPES:
+            print(f"{source!r} has an accepted file type. Procceeding... ")
+
+            # PENDING BRANCH: remember that pandas by itself does not
+            # handle file types dynamically. Consider using polars
+
+        # ~~~~ 2.3 Warn about unsupported local file types ~~~~~~~~~~~~~~~~~~~~
+        else:
+            print(f"{source!r} is a Path object, but it could not be verified "
+                    f"successfully. Expecting either a URL or a Path object "
+                    f"that includes the file type or the gdb and layer name.")
 
 
 def create_individual_loc(
-        layer: str|Path,
-        locname: str,
-        field_mapping: str | list[str],
+        inpath: Path,
+        outpath: Path,
+        field_mapping: list[str],
         locrole: str,
         alt_name_table: str | None = None,
         alt_field_mapping: list[str] | None = None,
         precision: str = "GLOBAL_HIGH",
         version: str = "CURRENT_VERSION",
-        sanitize_numeric_fields: bool = True,
         ) -> bool:
-    """Build a local locator from scratch. Deletes and re-creates every time.
-
-    Args:
-        layer:              Staged feature class name inside STAGING_GDB.
-        locname:            Locator name (drives the .loc/.loz filenames).
-        field_mapping:      List of "Role.LOCATOR_FIELD Dataset.field" entries, or a
-                            single such string for one-field roles like POI.
-        locrole:            One of VALID_ROLES. Must match the mapping's prefixes.
-        alt_name_table:     Alt names table for street address locator. 
-                            Expecting a pair in the following format: str(<table source> <role>)
-        alt_field_mapping   Field mapping for alt name tables. Expecting a list in the following
-                            format: [<role>.<esri default field> <table name>.L<layer index><equivalent source field>]
-        precision:          GLOBAL_HIGH for address roles; GLOBAL_LOW builds faster
-                            and is usually sufficient for small single-field POI
-                            layers.
-        version:            version_compatibility passed to CreateLocator.
-
-    Returns:
-        True if the locator exists and is usable on return, False otherwise.
+    """
+    PENDING
     """
     if locrole not in VALID_ROLES:
-        print(f"[{locname}] Unexpected locator role: {locrole!r}")
+        print(f"[{outpath}] Unexpected locator role: {locrole!r}")
         return False
 
-    entries = _normalize_field_mapping(field_mapping, locrole, locname)
-    if entries is None:
-        return False
-
-    # Build locdata from string or path input
-    locdata = os.path.join(STAGING_GDB, layer) if isinstance(layer, str) else layer
-
-    if not arcpy.Exists(locdata):
-        print(f"[{locname}] Reference data missing: {locdata}\n"
+    if not arcpy.Exists(inpath):
+        print(f"[{outpath}] Reference data missing: {inpath}\n"
             "  The source layer was not staged. Check step 1.")
         return False
 
-    # Ensure locdata is a string path
-    locdata_str = str(locdata)
-
-    if not _check_reference_fields(entries, locdata_str, locname):
+    if not _delete_locator(locname=outpath.name, path=outpath):
         return False
 
-    if not _delete_locator(locname):
-        return False
-
-    # ArcGIS accepts numeric DistanceMarker fields directly.
-    safe_entries_list = (
-        _sanitize_mappings_for_locator(locdata_str, entries)
-        if sanitize_numeric_fields else entries
-    )
-
-    loc_path = locator_path(locname)
-    print(f"[{locname}] Creating {locrole} locator at '{loc_path}'...")
+    print(f"[{outpath.name}] Creating {locrole} locator at '{outpath.parent}'...")
 
     # Quick safeguard to catch configuration issues with alt name tables
     if alt_name_table is None != alt_field_mapping is None:
-        print(f"Skipping locator creation for {loc_path!r} due to invalid parameters. "
+        print(f"Skipping locator creation for {outpath.name!r} due to invalid parameters. "
               f"Alternate name tables must be provided with the corresponding field mapping and viceversa. "
               f"Current values are:\n"
               f"- Alternate names table: {alt_name_table!r}\n"
@@ -809,9 +617,9 @@ def create_individual_loc(
         _release_arcpy_locks()
         arcpy.geocoding.CreateLocator(
             country_code="USA",
-            primary_reference_data=f"{locdata_str} {locrole}",
-            field_mapping=safe_entries_list,
-            out_locator=loc_path,
+            primary_reference_data=f"{str(inpath)} {locrole}",
+            field_mapping=field_mapping,
+            out_locator=outpath,
             language_code="ENG",
             alternatename_tables=alt_name_table,
             alternate_field_mapping=alt_field_mapping,
@@ -819,33 +627,33 @@ def create_individual_loc(
             version_compatibility=version,  # type: ignore
         )
     except arcpy.ExecuteError:
-        print(f"[{locname}] ArcPy error:\n{arcpy.GetMessages(2)}")
+        print(f"[{outpath}] ArcPy error:\n{arcpy.GetMessages(2)}")
         return False
     except Exception as exc:
-        print(f"[{locname}] Unexpected error: {exc}")
+        print(f"[{outpath}] Unexpected error: {exc}")
         return False
     finally:
         _release_arcpy_locks()
         # Clean up temporary string fields
-        temp_fields = [f.name for f in arcpy.ListFields(locdata_str) if f.name.endswith("_str_temp")]
+        temp_fields = [f.name for f in arcpy.ListFields(str(inpath)) if f.name.endswith("_str_temp")]
         if temp_fields:
             try:
-                arcpy.management.DeleteField(locdata_str, temp_fields)
+                arcpy.management.DeleteField(str(inpath), temp_fields)
             except Exception:
                 pass
 
-    built_loc, built_loz = get_local_locator(LOCATOR_DIR, locname)
+    built_loc, built_loz = _get_local_locator(outpath.parent, outpath.stem)
     if not (built_loc and built_loz):
-        print(f"[{locname}] Build reported success but .loc/.loz pair is incomplete.")
+        print(f"[{outpath}] Build reported success but .loc/.loz pair is incomplete.")
         return False
 
-    print(f"[{locname}] created.\n")
+    print(f"[{outpath}] created.\n")
     return True
 
 
 def create_composite_loc(
-    name: str,
-    participants: list[tuple[str, str]],
+    locpath: Path,
+    participants: list[tuple[Path, str]],
 ) -> bool:
     """Assemble a composite locator from individual locators.
 
@@ -869,7 +677,7 @@ def create_composite_loc(
         True if the composite exists on return.
     """
     if len(participants) < 2:
-        print(f"[{name}] At least 2 locators required; {len(participants)} given.")
+        print(f"[{locpath}] At least 2 locators required; {len(participants)} given.")
         return False
 
     paths = [p for p, _ in participants]
@@ -877,12 +685,12 @@ def create_composite_loc(
 
     bad = set(roles) - VALID_ROLES
     if bad:
-        print(f"[{name}] Unsupported role(s): {sorted(bad)}")
+        print(f"[{locpath}] Unsupported role(s): {sorted(bad)}")
         return False
 
     for loc in paths:
         if not arcpy.Exists(loc):
-            print(f"[{name}] Missing input locator: {loc}")
+            print(f"[{locpath}] Missing input locator: {loc}")
             return False
 
     # WARNING — 14-char reference name truncation:
@@ -894,14 +702,14 @@ def create_composite_loc(
     ref_names = [os.path.splitext(os.path.basename(p))[0][:14] for p in paths]
     if len(set(ref_names)) != len(ref_names):
         dupes = {n for n in ref_names if ref_names.count(n) > 1}
-        print(f"[{name}] Ref names collide after truncation: {sorted(dupes)}")
+        print(f"[{locpath}] Ref names collide after truncation: {sorted(dupes)}")
         return False
 
     kwargs = {
         "in_address_locators": ";".join(
             f"{p} {r}" for p, r in zip(paths, ref_names)
         ),
-        "out_composite_address_locator": locator_path(name),
+        "out_composite_address_locator": locpath,
     }
 
     field_parts = []
@@ -918,33 +726,34 @@ def create_composite_loc(
 
     kwargs["in_field_map"] = ";".join(field_parts)
 
-    if not _delete_locator(name):
+    if not _delete_locator(locname=locpath.name, path=locpath):
         return False
 
     try:
         _release_arcpy_locks()
         arcpy.geocoding.CreateCompositeAddressLocator(**kwargs)
     except arcpy.ExecuteError:
-        print(f"[{name}] ArcPy error:\n{arcpy.GetMessages(2)}")
+        print(f"[{locpath}] ArcPy error:\n{arcpy.GetMessages(2)}")
         return False
     except Exception as exc:
-        print(f"[{name}] Unexpected error: {exc}")
+        print(f"[{locpath}] Unexpected error: {exc}")
         return False
     finally:
         _release_arcpy_locks()
 
-    print(f"[{name}] Composite created: {locator_path(name)}")
+    # print(f"[{locpath}] Composite created: {locpath}")
     return True
 
 
 def publish_locator(
-    profile: str,
     locname: str,
     locdata: str,
-    desc: str,
-    batchsize: int,
-    sharing: str,
-    hosted_folder: str,
+    profile: str = PORTAL_PROFILE,
+    desc: str | None = None,
+    batchsize: int = 1000,
+    max_result_size: int = 5,
+    sharing: str = "ORG",
+    hosted_folder: str = "Locators",
 ) -> None:
     """Stage, upload, and share an address locator to the enterprise portal.
 
@@ -967,9 +776,13 @@ def publish_locator(
     """
     sddraft_path = os.path.join(TEMP_DIR, f"{locname}.sddraft")
     sd_path      = os.path.join(TEMP_DIR, f"{locname}.sd")
-    url          = AGOL_URL if profile == AGOL_PROFILE else f"{ENTERPRISE_URL}/portal"
-    # verify_cert  = profile == AGOL_PROFILE
-    gis          = get_gis(profile=profile, url=url, verify_cert=True)
+    
+    # NOTE: hardcoding portal profile for authentication because AGOL does not
+    # allow for publishing custom locators
+    gis = _get_gis(
+        profile=profile, 
+        url=f"{ENTERPRISE_URL}/portal", 
+        verify_cert=True)
 
     try:
         # Step 1 — create service definition draft
@@ -981,7 +794,7 @@ def publish_locator(
             copy_data_to_server=True,
             folder_name=hosted_folder,
             summary=desc,
-            max_result_size=5,
+            max_result_size=max_result_size,
             max_batch_size=batchsize,
             suggested_batch_size=batchsize,
             overwrite_existing_service=True,
@@ -998,12 +811,8 @@ def publish_locator(
 
         arcpy.server.StageService(sddraft_path, sd_path)
 
-        # Step 3 — authenticate arcpy against the portal
-        arcpy.SignInToPortal(
-            portal_url=f"{ENTERPRISE_URL}/portal",
-            username="",  # empty string uses the saved profile credentials
-            password="",
-        )
+        # Step 3 — authenticate arcpy against the portal (using profile)
+        arcpy.SignInToPortal(portal_url=f"{ENTERPRISE_URL}/portal")
 
         # Step 4 — upload the staged service definition
         arcpy.UploadServiceDefinition_server(
@@ -1057,217 +866,245 @@ def publish_locator(
             )
             return
 
-        if hosted_folder and hosted_folder != "root":
-            try:
-                try:
-                    gis.content.folders.create(hosted_folder)
-                    print(f"Created new folder: '{hosted_folder}'")
-                except Exception:
-                    pass  # Folder likely already exists
-                item.move(hosted_folder)
-                print(f"Item moved to folder '{hosted_folder}'.")
-            except Exception as folder_exc:
-                print(f"Warning: Could not move item to folder: {folder_exc}")
+        # Check existing folders for the current user
+        user_folders = gis.users.me.folders
+        folder_names = [folder.name for folder in user_folders]
+
+        if hosted_folder not in folder_names:
+            gis.content.create_folder(hosted_folder)
+            print(f"Created new hosted folder: {hosted_folder!r}")
+
+        # Move to hosted folder if necessary
+        try:
+            item.move(hosted_folder)
+            # print(f"Item moved to folder '{hosted_folder}'.")
+        except Exception as folder_exc:
+            print(f"Warning: Could not move item to folder: {folder_exc}")
 
         item.sharing.sharing_level = sharing
         print(f"Locator '{locname}' published and shared successfully.\n\n")
 
     except Exception as exc:
-        print(f"Error during sharing for '{locname}': {exc}")
+        print(
+            f"Error during sharing for '{locname}' "
+            f"({type(exc).__name__}): {exc}"
+        )
+        traceback.print_exc()
 
 
 # ---------------------------------------------------------------------------
-# Execution
+# Main
 # ---------------------------------------------------------------------------
-
-def stage_source_data() -> None:
-    """Step 1 — copy/download all reference layers into the staging GDB."""
-    print("Step 1: Staging source layers for locator builds...\n")
-    start = time.time()
-
-    copy_files(
-        source_layer="ROAD",
-        source_gdb=r"\\sc911-gis01\TCSTransport\Upload\TCSTransport.gdb",
-        dest_layer=RCL_LAYER_NAME,
-        dest_gdb=STAGING_GDB,
-    )
-    copy_files(
-        source_layer="ADDRESS",
-        source_gdb=r"\\sc911-gis01\TCSTransport\Upload\TCSTransport.gdb",
-        dest_layer=SSAP_LAYER_NAME,
-        dest_gdb=STAGING_GDB,
-    )
-    copy_files(
-        source_layer="MGLW_Units_Results",
-        source_gdb=r"\\sc911-gis01\GIS\Data\Production.gdb",
-        dest_layer=MLGW_LAYER_NAME,
-        dest_gdb=STAGING_GDB,
-        )
-    download_files(
-            gdb_name="LocatorData.gdb",
-            layer_name="HwyMileMarkers",
-            source="https://services6.arcgis.com/FStub7HlCSCdqoXK/ArcGIS/rest/services/Distance%20Markers/FeatureServer/0",
-            where_clause="DM_Type='Road'"
-        )
-    download_files(
-                gdb_name="LocatorData.gdb",
-                layer_name="Railposts",
-                source="https://services6.arcgis.com/FStub7HlCSCdqoXK/ArcGIS/rest/services/Distance%20Markers/FeatureServer/0",
-                where_clause="DM_Type='Railroad'"
-            )
-    download_files(
-                gdb_name="LocatorData.gdb",
-                layer_name="RiverMileMarkers",
-                source="https://services6.arcgis.com/FStub7HlCSCdqoXK/ArcGIS/rest/services/Distance%20Markers/FeatureServer/0",
-                where_clause="DM_Type='River'"
-            )
-
-    print(f"Staging complete. Elapsed: {(time.time() - start) / 60:.2f} min\n")
-
-
-def build_general_composite() -> None:
-    """Point + street composite for call-plotting apps."""
-    ok = create_individual_loc(
-        layer=SSAP_LAYER_NAME,
-        locname="PtAddress_General",
-        field_mapping=SSAP_FIELD_MAPPING,
-        locrole="PointAddress",
-    )
-    ok &= create_individual_loc(
-        layer=RCL_LAYER_NAME,
-        locname="StAddress_General",
-        field_mapping=RCL_FIELD_MAPPING,
-        locrole="StreetAddress",
-    )
-    if not ok:
-        print("Skipping Composite_General — one or more children failed.\n")
-        return
-
-    if not create_composite_loc(
-        name=LOC_GENERAL_COMPOSITE,
-        participants=[
-            (locator_path("PtAddress_General"),  "PointAddress"),
-            (locator_path("StAddress_General"), "StreetAddress"),
-        ],
-    ):
-        return
-    publish_locator(
-        profile=PORTAL_PROFILE,
-        locname=LOC_GENERAL_COMPOSITE,
-        locdata=locator_path(LOC_GENERAL_COMPOSITE),
-        desc=(
-            "Composite of point and street address locators. "
-            "Intended for use by call-plotting applications."
-        ),
-        batchsize=1000,
-        sharing="ORG",
-        hosted_folder="Locators",
-    )
-
-
-def build_distance_markers() -> None:
-    """Six single-field POI locators over the distance-marker layer."""
-
-    ok = create_individual_loc(
-        layer="HwyMileMarkers",
-        locname="HwyMileMarkers",
-        field_mapping=DM_HWYMM_FIELD_MAPPING,
-        locrole="DistanceMarker",
-        alt_name_table="https://arcgis.shelbycounty911.org/server/rest/services/Hosted/DistanceMarker_AltNames/FeatureServer/0 AlternateStreetName",
-        alt_field_mapping=DM_ALT_FIELD_MAPPING,
-        precision="GLOBAL_EXTRA_HIGH",
-        sanitize_numeric_fields=False)
-
-    ok &= create_individual_loc(
-        layer="Railposts",
-        locname="Railposts",
-        field_mapping=DM_RAIL_FIELD_MAPPING,
-        locrole="DistanceMarker",
-        alt_name_table="https://arcgis.shelbycounty911.org/server/rest/services/Hosted/DistanceMarker_AltNames/FeatureServer/0 AlternateStreetName",
-        alt_field_mapping=DM_ALT_FIELD_MAPPING,
-        precision="GLOBAL_EXTRA_HIGH",
-        sanitize_numeric_fields=False)
-
-    ok &= create_individual_loc(
-            layer="RiverMileMarkers",
-            locname="RiverMileMarkers",
-            field_mapping=DM_RIVER_FIELD_MAPPING,
-            locrole="DistanceMarker",
-            alt_name_table="https://arcgis.shelbycounty911.org/server/rest/services/Hosted/DistanceMarker_AltNames/FeatureServer/0 AlternateStreetName",
-            alt_field_mapping=DM_ALT_FIELD_MAPPING,
-            precision="GLOBAL_EXTRA_HIGH",
-            sanitize_numeric_fields=False)
-    
-    if not ok:
-        print(f"Skipping {LOC_DISTMRK_COMPOSITE} — one or more children failed.\n")
-        return
-
-    if not create_composite_loc(
-        name=LOC_DISTMRK_COMPOSITE,
-        participants=[(locator_path("HwyMileMarkers"), "DistanceMarker"),
-                      (locator_path("Railposts"), "DistanceMarker"),
-                      (locator_path("RiverMileMarkers"), "DistanceMarker")]
-    ):
-        return
-    
-    publish_locator(
-        profile=PORTAL_PROFILE,
-        locname=LOC_DISTMRK_COMPOSITE,
-        locdata=locator_path(LOC_DISTMRK_COMPOSITE),
-        desc=(
-            "Includes different combinations of distance marker "
-            "names and types for searching purposes."
-        ),
-        batchsize=10000,
-        sharing="ORG",
-        hosted_folder="Locators",
-    )
-
-
-def build_mlgw_units() -> None:
-    """MLGW unit-level point addresses (FME-preprocessed source)."""
-    if not create_individual_loc(
-        layer="MLGW_Unit",
-        locname=SVC_MLGW,
-        field_mapping=MLGW_FIELD_MAPPING,
-        locrole="PointAddress",
-    ):
-        print(f"Skipping publish of {SVC_MLGW} — build failed.\n")
-        return
-
-    publish_locator(
-        profile=PORTAL_PROFILE,
-        locname=SVC_MLGW,
-        locdata=locator_path(SVC_MLGW),
-        desc=(
-            "Point address locator that finds addresses that have unit information. "
-            "The reference data was preprocessed via FME and uploaded to Portal, then "
-            "downloaded to local dirs. Note that only data which matches SC9-1-1 "
-            "address points is loaded."
-        ),
-        batchsize=5000,
-        sharing="ORG",
-        hosted_folder="Locators",
-    )
-
-
 def main() -> None:
-    overall_start = time.time()
 
-    for d in (LOCATOR_DIR, LOC_DATA_DIR):
-        os.makedirs(d, exist_ok=True)
+    # Set up default paths
+    def_workspace = Path(__file__).parent.resolve()
+    configs_path = Path(def_workspace / "config.yaml")
 
-    stage_source_data()
-
-    print("Step 2: Creating/rebuilding and publishing locators...")
-    build_general_composite()
-    build_distance_markers()
-    build_mlgw_units()
-
-    print(
-        f"Locator rebuild and publishing complete. "
-        f"Total elapsed: {(time.time() - overall_start) / 60:.2f} min\n"
+    # Set up argparse
+    ap = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
+    ap.add_argument("--config", default=Path(configs_path),
+                    help="Path to config file that has additional settings.")
+    ap.add_argument("--workspace", default=def_workspace,
+                    help="Workspace project dir.")
+    ap.add_argument("--write_to", default=def_workspace.parent / "Locators",
+                    help="Dir where locators are saved")
+    args = ap.parse_args()
+
+    # ---- Load config --------------------------------------------------------
+    config_path = Path(args.config).resolve()
+    if not config_path.is_file():
+        raise RuntimeError(f"Config file not found: {config_path}")
+    with config_path.open() as f:
+        cfg = yaml.safe_load(f) or {}
+    cfg = _resolve_paths(cfg, config_path.parent)
+
+    # --- Load values from yaml -----------------------------------------------
+    # Fetch yaml config and fail loudly if the config is misconfigured
+    try:
+        builds = cfg["locators"]["builds"]
+        source = cfg["locators"]["source_data"]
+    except Exception as e:
+        raise RuntimeError(
+            f"Error loading or constructing variables from yaml config: {e}"
+        ) from e
+
+    # Parse configs for source data downloads/copying
+    source_data = []
+    for source_group, source_content in source.items():
+        # print(f"Layer to fetch: {source_group}")
+
+        from_layer = source_content.get("from")
+        to_layer = source_content.get("to")
+        where_clause = source_content.get("where_clause")
+
+        source_data.append({
+            "from": from_layer, 
+            "to": to_layer,
+            "where_clause": where_clause,
+            })
+
+    staged_layers = {
+        Path(item["to"]).name: Path(item["to"])
+        for item in source_data
+    }
+
+    # Parse configs for individual locators
+    locator_data = []
+    for loc_group, loc_content in builds.items():
+        for loc_name, loc_config in loc_content.items():
+            # print(f"Locator to build: {loc_name!r} (part of {loc_group!r})")
+            
+            loc_source = loc_config.get("source_layer")
+            loc_field_mapping = loc_config.get("field_mapping", {})
+            loc_role = loc_config.get("role")
+
+            # Alt name tables if configured
+            alt_config = loc_config.get("alt_names")
+            alt_name_table = None   # initialize to avoid pylint warnings
+            alt_name = None   # initialize to avoid pylint warnings
+            alt_fieldmap = None # initialize to avoid pylint warnings
+            alt_role = None   # initialize to avoid pylint warnings
+
+            if alt_config:
+                alt_name = alt_config.get("name")
+                alt_source = alt_config.get("source")
+                alt_type = alt_config.get("type")
+
+                # Normalize URL sources if provided
+                norm_source = (_normalize_url(alt_source) 
+                                if str(alt_source).startswith("http") 
+                                else alt_source)
+
+                # Only values that we need
+                alt_name_table = f"{norm_source} {alt_type}"
+                alt_fieldmap = alt_config.get("field_mapping", {})
+                alt_role = alt_config.get("type")
+
+            # Append final config values
+            locator_data.append({
+                "name": loc_name,
+                "group": loc_group,
+                "source_layer": loc_source,
+                "field_mapping": loc_field_mapping,
+                "role": loc_role,
+                "alt_name_table": alt_name_table,
+                "alt_name": alt_name,
+                "alt_name_fieldmap": alt_fieldmap,
+                "alt_role": alt_role
+                })
+
+    # # ---- Download/copy source data ----------------------------------------------
+    # with _timed("Source data fetching"):
+    #     try:
+    #         for item in source_data:
+    #             source = item["from"]
+    #             dest = Path(item["to"])
+    #             where_clause = item.get("where_clause") or "1=1"
+
+    #             fetch_source(
+    #                 source=source,
+    #                 dest=Path(dest),
+    #                 where_clause=where_clause,
+    #             )
+    #             print(f"{dest.name!r} successfully saved to {dest.parent} "
+    #                 f"using the following filter {where_clause!r}.\n")
+    #     except Exception as e:
+    #         print(f"Failed to copy/download one or more layer: {e}")
+
+    # # ---- Create individual locators -----------------------------------------
+    # with _timed("Individual locators"):
+    #     try:
+    #         for item in locator_data:
+    #             name = item["name"]
+    #             source_layer = item["source_layer"]
+    #             field_mapping = item["field_mapping"]
+    #             role = item["role"]
+
+    #             alt_name_table = item["alt_name_table"]
+    #             alt_name = item["alt_name"]
+    #             alt_name_fieldmap = item["alt_name_fieldmap"]
+    #             alt_role = item["alt_role"]
+
+    #             inpath = staged_layers.get(source_layer)
+    #             if inpath is None:
+    #                 raise RuntimeError(
+    #                     f"No staged path configured for source layer {source_layer!r}."
+    #                 )
+
+    #             # Normalize field mapping
+    #             prim_fieldmap = _normalize_field_mapping(
+    #                 field_mapping=field_mapping,
+    #                 locrole=role,
+    #                 locsource=source_layer,
+    #                 type="primary")
+    #             alt_fieldmap = _normalize_field_mapping(
+    #                 field_mapping=alt_name_fieldmap,
+    #                 locrole=alt_role,
+    #                 locsource=alt_name,
+    #                 type="secondary")
+
+    #             # Create locators
+    #             create_individual_loc(
+    #                 inpath=inpath,
+    #                 outpath=Path(args.write_to) / f"{name}.loc",
+    #                 field_mapping=prim_fieldmap,
+    #                 locrole=role,
+    #                 alt_name_table=alt_name_table,
+    #                 alt_field_mapping=alt_fieldmap
+    #                 )
+    #     except Exception as e:
+    #         print(f"Failed to build one or more individual locator: {e}")
+
+    # # ---- Create composite locators ------------------------------------------
+    # with _timed("Composite locator creation"):
+    #     try:
+    #         locator_groups: dict[str, list[tuple[Path, str]]] = {
+    #             group: [
+    #                 (Path(args.write_to) / f"{locator_name}.loc", locator_config["role"])
+    #                 for locator_name, locator_config in content.items()
+    #             ]
+    #             for group, content in builds.items()
+    #         }
+
+    #         for group, locs in locator_groups.items():
+    #             if len(locs) > 1:
+    #                 create_composite_loc(
+    #                     locpath=Path(args.write_to) / f"{group}.loc",
+    #                     participants=locs,
+    #                 )
+    #                 print(f"Successfully created {group!r}.\n")
+    #             else:
+    #                 print(f"Skipping composite locator creation for {group!r} "
+    #                     f"because more than one locator is needed to create "
+    #                     f"a composite. {len(locs)!r} was provided.")
+    #                 continue
+
+    #     except Exception as e:
+    #         print(f"Failed to create one or more composite locator: {e}")
+
+    # ---- Publish locators ---------------------------------------------------
+    with _timed("Publish locators"):
+        for pgroup, loc_content in builds.items():
+            # Build a string list of participant locators
+            # (e.g., "PtAddress_General, StAddress_General")
+            loc_names = ", ".join(loc_content.keys())
+
+            try:
+                publish_locator(
+                    locname=pgroup,
+                    locdata=str(Path(args.write_to) / f"{pgroup}.loc"),
+                    desc=f"Composite locator containing: {loc_names}"
+                )
+            except Exception as exc:
+                print(
+                    f"Failed to publish locator '{pgroup}' "
+                    f"({type(exc).__name__}): {exc}"
+                )
+                traceback.print_exc()
 
 
 if __name__ == "__main__":
