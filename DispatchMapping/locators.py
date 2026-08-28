@@ -22,13 +22,13 @@ from contextlib import contextmanager
 import warnings
 import urllib3
 from pathlib import Path
-from arcgis.features import FeatureLayer
 import argparse
 import yaml
 
 import arcpy
 import pandas as pd
 from arcgis.gis import GIS
+from arcgis.features import FeatureLayer
 
 # ---------------------------------------------------------------------------
 # Critical parameters — edit as needed
@@ -44,33 +44,9 @@ PORTAL_PROFILE = "portal"
 AGOL_URL = "https://www.arcgis.com"
 ENTERPRISE_URL = "https://arcgis.shelbycounty911.org"
 
-# Default dirs
+# Default dirs & params
 TEMP_DIR = os.path.join(os.path.expanduser("~"), "AppData", "Local", "Temp")
-
-# -----------------------------------------------------------------------------
-# Field mappings
-# -----------------------------------------------------------------------------
-
-# Search fields a composite exposes. Identical for every participant role —
-# PointAddress, StreetAddress, DistanceMarker and POI all present these ten, 
-# confirmed from the field list in ERROR 003648. Do not confuse these with 
-# the build-time field names CreateLocator takes (POI.PLACE_NAME, 
-# PointAddress.HOUSE_NUMBER, and so on); a POI locator's place name feeds 
-# the composite's Address slot.
-
-# Primary locators
-COMPOSITE_SEARCH_FIELDS = [
-    ("Address",      "Address",      100),
-    ("Address2",     "Address2",     100),
-    ("Address3",     "Address3",     100),
-    ("Neighborhood", "Neighborhood",  50),
-    ("City",         "City",          50),
-    ("Subregion",    "County",        25),
-    ("Region",       "State",         25),
-    ("Postal",       "Postal",        20),
-    ("PostalExt",    "PostalExt",     20),
-    ("CountryCode",  "CountryCode",  100),
-]
+arcpy.env.overwriteOutput = True
 
 # ---------------------------------------------------------------------------
 # Context manager and small helpers
@@ -145,14 +121,21 @@ def _normalize_url(source: str) -> str:
 
 
 def _resolve_paths(cfg: dict, base_dir: Path) -> dict:
-    """Recursively resolve relative paths in the config against base_dir."""
+    """
+    Recursively resolve relative paths in the config against base_dir.
+    
+    Return:
+        dict of resolved paths
+    """
     def fix(v):
+        expected_types = (".yaml", ".yml", ".gpkg", ".gdb", ".shp")
+        expected_delimiters = (("./", "../", ".\\", "..\\"))
         if isinstance(v, str):
             # URLs: leave alone
             if "://" in v:
                 return v
             # File-ish strings: resolve relative paths
-            if v.endswith((".yaml", ".yml", ".gpkg", ".gdb", ".shp")) or v.startswith(("./", "../", ".\\", "..\\")):
+            if v.endswith(expected_types) or v.startswith(expected_delimiters):
                 p = Path(v)
                 return str(p if p.is_absolute() else (base_dir / p).resolve())
         if isinstance(v, dict):
@@ -207,7 +190,6 @@ def _release_arcpy_locks() -> None:
         arcpy.ResetEnvironments()
     except Exception:
         pass
-    arcpy.env.overwriteOutput = True
 
 
 def _delete_locator(locname: str, path: Path) -> bool:
@@ -216,6 +198,9 @@ def _delete_locator(locname: str, path: Path) -> bool:
     Uses arcpy.management.Delete so the whole locator is removed as a unit —
     os.remove on the .loc leaves the .loz orphaned, which then confuses the
     next run's existence check.
+
+    Return
+        True if successful
     """
     try:
         if arcpy.Exists(path):
@@ -243,7 +228,24 @@ def _normalize_field_mapping(
     type: str,
 ) -> list[str]:
     """
-    PENDING
+    Convert field mapping from simple yaml pairings in a dict to a list with
+    each element in either of these formats:
+        1. <locator role>.<dest field> <name of locator>.<source field>
+        2. <locator role>.<dest field> L0<name of locator>.<source field>
+    This format is strictly enforced by Esri and must remain untouched unless
+    it is changed at the source.
+
+    Args:
+        field_mapping: field map from yaml passed through as a dict
+        locrole: role of the locator being built
+        locsource: name of locator being built (not the path)
+        type: internal arg used to determine whether the field mapping is for
+            the primary or alternate table
+
+    Return:
+        Normalized field mapping list
+
+    NOTE: Used for both primary and alternate table field mapping
     """
     field_map = []
     if field_mapping:
@@ -504,7 +506,7 @@ def fetch_source(
 
         fixed_url = _normalize_url(str(source))
         try:
-            print(f"Downloading {fixed_url}...")
+            print(f"[{dest.stem}] Downloading {fixed_url}...")
             # Fetch data in throttled chunks
             with _allow_unverified_partner_request():
                 sdf = _fetch_layer_paginated(
@@ -518,10 +520,11 @@ def fetch_source(
                           f"records from source.")
                     return
                 
-                sdf.spatial.set_geometry("SHAPE", sr=2274)
-
+                if sdf.spatial.name != "SHAPE":
+                    sdf.spatial.set_geometry("SHAPE", sr=2274)
                 sdf.spatial.to_featureclass(location=dest)
-                print(f"Successfully fetched {dest}\n")
+
+                print(f"[{dest.stem}] Successfully downloaded {dest}\n")
 
         except Exception as e:
             print(f"Error fetching data from {fixed_url!r}")
@@ -532,7 +535,7 @@ def fetch_source(
 
         # ~~~~ 2.1: File Geodatabase (GDB) ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
         if source.parent.suffix.lower() == ".gdb" and not source.suffix:
-            print(f"Copying {source!r}...")
+            print(f"[{dest.stem}] Copying {source!r}...")
 
             # Exit early if the source gdb does not exist 
             if not arcpy.Exists(str(source)):
@@ -557,7 +560,8 @@ def fetch_source(
                         in_data=str(source),
                         out_data=str(dest))
         
-                print(f"Copied '{source.name}' --> '{dest.name}'")
+                print(f"[{dest.stem}] Successfully copied '{source.name} "
+                      f"to '{dest}'\n")
             
             except Exception as exc:
                 print(f"Error copying {source.name!r} to "
@@ -565,8 +569,9 @@ def fetch_source(
         
         # ~~~~ 2.2: Single file types ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
         elif source.suffix in ALLOWED_FILE_TYPES:
-            print(f"{source!r} has an accepted file type. Procceeding... ")
-
+            print(f"{source!r} has an accepted file type. BUT this feature "
+                  "has not yet been implemented. Exciting early... ")
+            sys.exit(1)
             # PENDING BRANCH: remember that pandas by itself does not
             # handle file types dynamically. Consider using polars
 
@@ -588,7 +593,25 @@ def create_individual_loc(
         version: str = "CURRENT_VERSION",
         ) -> bool:
     """
-    PENDING
+    Create an individual locator.
+
+    Args:
+        inpath: path of data used to create the locator. Currently only accepts
+            one source, but may be expanded later for multirole locators.
+            NOTE: typehint would change to a list/dict of paths
+        outpath: full path to created locator including the file type
+        field_mapping: curated list of field mapping that was normalized by
+            _normalize_field_mapping()
+        locrole: role of the locator being built
+        alt_name_table [Optional]: string in the following format (required by 
+            Esri): <full path or url to alt names table> <alt name table role>
+        alt_field_mapping [Optional]: curated list of field mapping that 
+            was normalized by _normalize_field_mapping()
+        precision [Optional]: search precision. Defaults to GLOBAL_HIGH
+        version [Optional]: version of locator. Defaults to CURRENT_VERSION.
+            Added to support backwards compatibility
+    Return:
+        True if successfully run
     """
     if locrole not in VALID_ROLES:
         print(f"[{outpath}] Unexpected locator role: {locrole!r}")
@@ -635,7 +658,8 @@ def create_individual_loc(
     finally:
         _release_arcpy_locks()
         # Clean up temporary string fields
-        temp_fields = [f.name for f in arcpy.ListFields(str(inpath)) if f.name.endswith("_str_temp")]
+        temp_fields = [f.name for f in arcpy.ListFields(str(inpath)) 
+                       if f.name.endswith("_str_temp")]
         if temp_fields:
             try:
                 arcpy.management.DeleteField(str(inpath), temp_fields)
@@ -647,7 +671,7 @@ def create_individual_loc(
         print(f"[{outpath}] Build reported success but .loc/.loz pair is incomplete.")
         return False
 
-    print(f"[{outpath}] created.\n")
+    print(f"[{outpath.name}] created.\n")
     return True
 
 
@@ -670,12 +694,33 @@ def create_composite_loc(
       * mixed roles -> refused; see the note in the error text.
 
     Args:
-        name:         Output composite locator name (without extension).
+        locpath:      Full path to output locator.
         participants: Ordered (loc_path, role) pairs.
 
     Returns:
         True if the composite exists on return.
     """
+
+    # Search fields a composite exposes. Identical for every participant role —
+    # PointAddress, StreetAddress, DistanceMarker and POI all present these ten.
+    # Do not confuse these with the build-time field names CreateLocator takes
+    # (POI.PLACE_NAME, PointAddress.HOUSE_NUMBER, and so on); a POI locator's 
+    # place name feeds the composite's Address slot.
+
+    # Primary locators
+    COMPOSITE_SEARCH_FIELDS = [
+        ("Address",      "Address",      100),
+        ("Address2",     "Address2",     100),
+        ("Address3",     "Address3",     100),
+        ("Neighborhood", "Neighborhood",  50),
+        ("City",         "City",          50),
+        ("Subregion",    "County",        25),
+        ("Region",       "State",         25),
+        ("Postal",       "Postal",        20),
+        ("PostalExt",    "PostalExt",     20),
+        ("CountryCode",  "CountryCode",  100),
+    ]
+
     if len(participants) < 2:
         print(f"[{locpath}] At least 2 locators required; {len(participants)} given.")
         return False
@@ -766,9 +811,9 @@ def publish_locator(
         6. Clean up temporary .sddraft and .sd files.
 
     Args:
-        profile:       Saved portal profile name for authentication.
         locname:       Name to publish the service under.
         locdata:       Full path to the local .loc file to publish.
+        profile:       Saved portal profile name for authentication.
         desc:          Service summary description.
         batchsize:     Maximum and suggested batch geocoding size.
         sharing:       Sharing level (e.g. 'ORG', 'PUBLIC', 'PRIVATE').
@@ -935,7 +980,6 @@ def main() -> None:
     # Parse configs for source data downloads/copying
     source_data = []
     for source_group, source_content in source.items():
-        # print(f"Layer to fetch: {source_group}")
 
         from_layer = source_content.get("from")
         to_layer = source_content.get("to")
@@ -961,6 +1005,8 @@ def main() -> None:
             loc_source = loc_config.get("source_layer")
             loc_field_mapping = loc_config.get("field_mapping", {})
             loc_role = loc_config.get("role")
+            precision = loc_config.get("precision")
+            version = loc_config.get("version")
 
             # Alt name tables if configured
             alt_config = loc_config.get("alt_names")
@@ -994,97 +1040,97 @@ def main() -> None:
                 "alt_name_table": alt_name_table,
                 "alt_name": alt_name,
                 "alt_name_fieldmap": alt_fieldmap,
-                "alt_role": alt_role
+                "alt_role": alt_role,
+                "precision": precision if precision else "GLOBAL_HIGH",
+                "version": version if version else "CURRENT_VERSION",
                 })
 
-    # # ---- Download/copy source data ----------------------------------------------
-    # with _timed("Source data fetching"):
-    #     try:
-    #         for item in source_data:
-    #             source = item["from"]
-    #             dest = Path(item["to"])
-    #             where_clause = item.get("where_clause") or "1=1"
+    # ---- Download/copy source data ----------------------------------------------
+    with _timed("Source data fetching"):
+        try:
+            for item in source_data:
+                source = item["from"]
+                dest = Path(item["to"])
+                where_clause = item.get("where_clause") or "1=1"
 
-    #             fetch_source(
-    #                 source=source,
-    #                 dest=Path(dest),
-    #                 where_clause=where_clause,
-    #             )
-    #             print(f"{dest.name!r} successfully saved to {dest.parent} "
-    #                 f"using the following filter {where_clause!r}.\n")
-    #     except Exception as e:
-    #         print(f"Failed to copy/download one or more layer: {e}")
+                fetch_source(
+                    source=source,
+                    dest=Path(dest),
+                    where_clause=where_clause,
+                )
+        except Exception as e:
+            print(f"Failed to copy/download one or more layer: {e}")
 
-    # # ---- Create individual locators -----------------------------------------
-    # with _timed("Individual locators"):
-    #     try:
-    #         for item in locator_data:
-    #             name = item["name"]
-    #             source_layer = item["source_layer"]
-    #             field_mapping = item["field_mapping"]
-    #             role = item["role"]
+    # ---- Create individual locators -----------------------------------------
+    with _timed("Individual locators"):
+        try:
+            for item in locator_data:
+                name = item["name"]
+                source_layer = item["source_layer"]
+                field_mapping = item["field_mapping"]
+                role = item["role"]
 
-    #             alt_name_table = item["alt_name_table"]
-    #             alt_name = item["alt_name"]
-    #             alt_name_fieldmap = item["alt_name_fieldmap"]
-    #             alt_role = item["alt_role"]
+                alt_name_table = item["alt_name_table"]
+                alt_name = item["alt_name"]
+                alt_name_fieldmap = item["alt_name_fieldmap"]
+                alt_role = item["alt_role"]
 
-    #             inpath = staged_layers.get(source_layer)
-    #             if inpath is None:
-    #                 raise RuntimeError(
-    #                     f"No staged path configured for source layer {source_layer!r}."
-    #                 )
+                inpath = staged_layers.get(source_layer)
+                if inpath is None:
+                    raise RuntimeError(
+                        f"No staged path configured for source layer {source_layer!r}."
+                    )
 
-    #             # Normalize field mapping
-    #             prim_fieldmap = _normalize_field_mapping(
-    #                 field_mapping=field_mapping,
-    #                 locrole=role,
-    #                 locsource=source_layer,
-    #                 type="primary")
-    #             alt_fieldmap = _normalize_field_mapping(
-    #                 field_mapping=alt_name_fieldmap,
-    #                 locrole=alt_role,
-    #                 locsource=alt_name,
-    #                 type="secondary")
+                # Normalize field mapping
+                prim_fieldmap = _normalize_field_mapping(
+                    field_mapping=field_mapping,
+                    locrole=role,
+                    locsource=source_layer,
+                    type="primary")
+                alt_fieldmap = _normalize_field_mapping(
+                    field_mapping=alt_name_fieldmap,
+                    locrole=alt_role,
+                    locsource=alt_name,
+                    type="secondary")
 
-    #             # Create locators
-    #             create_individual_loc(
-    #                 inpath=inpath,
-    #                 outpath=Path(args.write_to) / f"{name}.loc",
-    #                 field_mapping=prim_fieldmap,
-    #                 locrole=role,
-    #                 alt_name_table=alt_name_table,
-    #                 alt_field_mapping=alt_fieldmap
-    #                 )
-    #     except Exception as e:
-    #         print(f"Failed to build one or more individual locator: {e}")
+                # Create locators
+                create_individual_loc(
+                    inpath=inpath,
+                    outpath=Path(args.write_to) / f"{name}.loc",
+                    field_mapping=prim_fieldmap,
+                    locrole=role,
+                    alt_name_table=alt_name_table,
+                    alt_field_mapping=alt_fieldmap
+                    )
+        except Exception as e:
+            print(f"Failed to build one or more individual locator: {e}")
 
-    # # ---- Create composite locators ------------------------------------------
-    # with _timed("Composite locator creation"):
-    #     try:
-    #         locator_groups: dict[str, list[tuple[Path, str]]] = {
-    #             group: [
-    #                 (Path(args.write_to) / f"{locator_name}.loc", locator_config["role"])
-    #                 for locator_name, locator_config in content.items()
-    #             ]
-    #             for group, content in builds.items()
-    #         }
+    # ---- Create composite locators ------------------------------------------
+    with _timed("Composite locator creation"):
+        try:
+            locator_groups: dict[str, list[tuple[Path, str]]] = {
+                group: [
+                    (Path(args.write_to) / f"{locator_name}.loc", locator_config["role"])
+                    for locator_name, locator_config in content.items()
+                ]
+                for group, content in builds.items()
+            }
 
-    #         for group, locs in locator_groups.items():
-    #             if len(locs) > 1:
-    #                 create_composite_loc(
-    #                     locpath=Path(args.write_to) / f"{group}.loc",
-    #                     participants=locs,
-    #                 )
-    #                 print(f"Successfully created {group!r}.\n")
-    #             else:
-    #                 print(f"Skipping composite locator creation for {group!r} "
-    #                     f"because more than one locator is needed to create "
-    #                     f"a composite. {len(locs)!r} was provided.")
-    #                 continue
+            for group, locs in locator_groups.items():
+                if len(locs) > 1:
+                    create_composite_loc(
+                        locpath=Path(args.write_to) / f"{group}.loc",
+                        participants=locs,
+                    )
+                    print(f"Successfully created {group!r}.\n")
+                else:
+                    print(f"Skipping composite locator creation for {group!r} "
+                        f"because more than one locator is needed to create "
+                        f"a composite. {len(locs)!r} was provided.")
+                    continue
 
-    #     except Exception as e:
-    #         print(f"Failed to create one or more composite locator: {e}")
+        except Exception as e:
+            print(f"Failed to create one or more composite locator: {e}")
 
     # ---- Publish locators ---------------------------------------------------
     with _timed("Publish locators"):
