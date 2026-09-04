@@ -1064,91 +1064,91 @@ def main() -> None:
                 "version": version if version else "CURRENT_VERSION",
                 })
 
-    # # ---- Download/copy source data ----------------------------------------------
-    # with _timed("Source data fetching"):
-    #     try:
-    #         for item in source_data:
-    #             source = item["from"]
-    #             dest = Path(item["to"])
-    #             where_clause = item.get("where_clause") or "1=1"
+    # ---- Download/copy source data ----------------------------------------------
+    with _timed("Source data fetching"):
+        try:
+            for item in source_data:
+                source = item["from"]
+                dest = Path(item["to"])
+                where_clause = item.get("where_clause") or "1=1"
 
-    #             fetch_source(
-    #                 source=source,
-    #                 dest=Path(dest),
-    #                 where_clause=where_clause,
-    #             )
-    #     except Exception as e:
-    #         print(f"Failed to copy/download one or more layer: {e}")
+                fetch_source(
+                    source=source,
+                    dest=Path(dest),
+                    where_clause=where_clause,
+                )
+        except Exception as e:
+            print(f"Failed to copy/download one or more layer: {e}")
 
-    # # ---- Create individual locators -----------------------------------------
-    # with _timed("Individual locators"):
-    #     try:
-    #         for item in locator_data:
-    #             name = item["name"]
-    #             source_layer = item["source_layer"]
-    #             field_mapping = item["field_mapping"]
-    #             role = item["role"]
+    # ---- Create individual locators -----------------------------------------
+    with _timed("Individual locators"):
+        try:
+            for item in locator_data:
+                name = item["name"]
+                source_layer = item["source_layer"]
+                field_mapping = item["field_mapping"]
+                role = item["role"]
 
-    #             alt_name_table = item["alt_name_table"]
-    #             alt_name = item["alt_name"]
-    #             alt_name_fieldmap = item["alt_name_fieldmap"]
-    #             alt_role = item["alt_role"]
+                alt_name_table = item["alt_name_table"]
+                alt_name = item["alt_name"]
+                alt_name_fieldmap = item["alt_name_fieldmap"]
+                alt_role = item["alt_role"]
 
-    #             inpath = staged_layers.get(source_layer)
-    #             if inpath is None:
-    #                 raise RuntimeError(
-    #                     f"No staged path configured for source layer {source_layer!r}."
-    #                 )
+                inpath = staged_layers.get(source_layer)
+                if inpath is None:
+                    raise RuntimeError(
+                        f"No staged path configured for source layer {source_layer!r}."
+                    )
 
-    #             # Normalize field mapping
-    #             prim_fieldmap = _normalize_field_mapping(
-    #                 field_mapping=field_mapping,
-    #                 locrole=role,
-    #                 locsource=source_layer,
-    #                 type="primary")
-    #             alt_fieldmap = _normalize_field_mapping(
-    #                 field_mapping=alt_name_fieldmap,
-    #                 locrole=alt_role,
-    #                 locsource=alt_name,
-    #                 type="secondary")
+                # Normalize field mapping
+                prim_fieldmap = _normalize_field_mapping(
+                    field_mapping=field_mapping,
+                    locrole=role,
+                    locsource=source_layer,
+                    type="primary")
+                alt_fieldmap = _normalize_field_mapping(
+                    field_mapping=alt_name_fieldmap,
+                    locrole=alt_role,
+                    locsource=alt_name,
+                    type="secondary")
 
-    #             create_individual_loc(
-    #                 inpath=inpath,
-    #                 outpath=Path(args.write_to) / f"{name}.loc",
-    #                 field_mapping=prim_fieldmap,
-    #                 locrole=role,
-    #                 alt_name_table=alt_name_table,
-    #                 alt_field_mapping=alt_fieldmap
-    #                 )
-    #     except Exception as e:
-    #         print(f"Failed to build one or more individual locator: {e}")
+                create_individual_loc(
+                    inpath=inpath,
+                    outpath=Path(args.write_to) / f"{name}.loc",
+                    field_mapping=prim_fieldmap,
+                    locrole=role,
+                    alt_name_table=alt_name_table,
+                    alt_field_mapping=alt_fieldmap
+                    )
+        except Exception as e:
+            print(f"Failed to build one or more individual locator: {e}")
 
-    # # ---- Create composite locators ------------------------------------------
-    # with _timed("Composite locator creation"):
-    #     try:
-    #         locator_groups: dict[str, list[tuple[Path, str]]] = {
-    #             group: [
-    #                 (Path(args.write_to) / f"{locator_name}.loc", locator_config["role"])
-    #                 for locator_name, locator_config in content.items()
-    #             ]
-    #             for group, content in builds.items()
-    #         }
+    # ---- Create composite locators ------------------------------------------
+    with _timed("Composite locator creation"):
+        try:
+            locator_groups: dict[str, list[tuple[Path, str]]] = {
+                group: [
+                    (Path(args.write_to) / f"{locator_name}.loc", locator_config["role"])
+                    for locator_name, locator_config in content.items()
+                ]
+                for group, content in builds.items()
+            }
 
-    #         for group, locs in locator_groups.items():
-    #             if len(locs) > 1:
-    #                 create_composite_loc(
-    #                     locpath=Path(args.write_to) / f"{group}.loc",
-    #                     participants=locs,
-    #                 )
-    #                 print(f"Successfully created {group!r}.\n")
-    #             else:
-    #                 print(f"Skipping composite locator creation for {group!r} "
-    #                     f"because more than one locator is needed to create "
-    #                     f"a composite. {len(locs)!r} was provided.")
-    #                 continue
+            for group, locs in locator_groups.items():
+                if len(locs) > 1:
+                    create_composite_loc(
+                        locpath=Path(args.write_to) / f"{group}.loc",
+                        participants=locs,
+                    )
+                    print(f"Successfully created {group!r}.\n")
+                else:
+                    print(f"Skipping composite locator creation for {group!r} "
+                        f"because more than one locator is needed to create "
+                        f"a composite. {len(locs)!r} was provided.")
+                    continue
 
-    #     except Exception as e:
-    #         print(f"Failed to create one or more composite locator: {e}")
+        except Exception as e:
+            print(f"Failed to create one or more composite locator: {e}")
 
     # ---- Publish locators ---------------------------------------------------
     with _timed("Publish locators"):
