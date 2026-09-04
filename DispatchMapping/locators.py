@@ -265,7 +265,7 @@ def _normalize_field_mapping(
 
         elif type.lower() in ["secondary", "sec", "alternate", "alt", "alternative"]:
             for dest, src in field_mapping.items():
-                field_map.append([f"{locrole}.{dest} L0{locsource}.{src}"])
+                field_map.append([f"{locrole}.{dest} {locsource}.{src}"])
 
             if not isinstance(field_mapping, dict):
                 print(f"Expecting a dict mapping that is maintained in the yaml "
@@ -285,7 +285,8 @@ def _fetch_layer_paginated(
     where_clause: str = "1=1",
     chunk_size: int = 2000,
     delay_between_chunks: float = 1.0,
-    max_retries: int = 3
+    max_retries: int = 3,
+    return_geometry: bool | None = None,
 ) -> pd.DataFrame:
     """Fetch features in throttled chunks to strictly honor API rate limits.
 
@@ -295,12 +296,17 @@ def _fetch_layer_paginated(
         chunk_size: Number of records to request per API call.
         delay_between_chunks: Pause (in seconds) between requests to throttle speed.
         max_retries: Number of retries if a 429 rate limit is encountered.
+        return_geometry: Whether to request geometry. If omitted, infer it from
+            the service metadata.
 
     Returns:
         Combined pandas DataFrame (or Spatial DataFrame) of all matching features.
     """
     offset = 0
     all_dfs = []
+
+    if return_geometry is None:
+        return_geometry = bool(getattr(layer.properties, "geometryType", None))
     
     # print(f"Beginning paginated query (Chunk Size: {chunk_size})...")
 
@@ -313,7 +319,7 @@ def _fetch_layer_paginated(
                     where=where_clause,
                     result_offset=offset,
                     result_record_count=chunk_size,
-                    return_geometry=True
+                    return_geometry=return_geometry,
                 )
                 break  # Query succeeded, break retry loop
             except Exception as exc:
@@ -520,9 +526,12 @@ def fetch_source(
                           f"records from source.")
                     return
                 
-                if sdf.spatial.name != "SHAPE":
-                    sdf.spatial.set_geometry("SHAPE", sr=2274)
-                sdf.spatial.to_featureclass(location=dest)
+                if "SHAPE" in sdf.columns:
+                    if sdf.spatial.name != "SHAPE":
+                        sdf.spatial.set_geometry("SHAPE", sr=2274)
+                    sdf.spatial.to_featureclass(location=dest)
+                else:
+                    sdf.spatial.to_table(location=dest)
 
                 print(f"[{dest.stem}] Successfully downloaded {dest}\n")
 
@@ -547,15 +556,23 @@ def fetch_source(
                 if arcpy.Exists(str(dest)):
                     arcpy.management.Delete(str(dest))
         
-                if where_clause:
-                    # print(f"Filtering features with query: {where_clause}")
-                    # Use ExportFeatures for filtered staging
+                source_data_type = arcpy.Describe(str(source)).dataType
+                if source_data_type == "Table":
+                    if where_clause:
+                        arcpy.conversion.ExportTable(
+                            in_table=str(source),
+                            out_table=str(dest),
+                            where_clause=where_clause)
+                    else:
+                        arcpy.management.CopyRows(
+                            in_rows=str(source),
+                            out_table=str(dest))
+                elif where_clause:
                     arcpy.conversion.ExportFeatures(
                         in_features=str(source),
                         out_features=str(dest),
                         where_clause=where_clause)
                 else:
-                    # Standard direct copy if no SQL query provided
                     arcpy.management.Copy(
                         in_data=str(source),
                         out_data=str(dest))
@@ -927,7 +944,7 @@ def publish_locator(
             print(f"Warning: Could not move item to folder: {folder_exc}")
 
         item.sharing.sharing_level = sharing
-        print(f"Locator '{locname}' published and shared successfully.\n\n")
+        print(f"Locator '{locname}' published and shared successfully.\n")
 
     except Exception as exc:
         print(
@@ -1020,13 +1037,15 @@ def main() -> None:
                 alt_source = alt_config.get("source")
                 alt_type = alt_config.get("type")
 
-                # Normalize URL sources if provided
-                norm_source = (_normalize_url(alt_source) 
-                                if str(alt_source).startswith("http") 
-                                else alt_source)
+                alt_source_path = staged_layers.get(alt_source)
+                if alt_source_path is None:
+                    raise RuntimeError(
+                        f"No staged path configured for alternate name source "
+                        f"{alt_source!r}."
+                    )
 
-                # Only values that we need
-                alt_name_table = f"{norm_source} {alt_type}"
+                alt_name = alt_source_path.name
+                alt_name_table = f"{alt_source_path} {alt_type}"
                 alt_fieldmap = alt_config.get("field_mapping", {})
                 alt_role = alt_config.get("type")
 
@@ -1045,92 +1064,91 @@ def main() -> None:
                 "version": version if version else "CURRENT_VERSION",
                 })
 
-    # ---- Download/copy source data ----------------------------------------------
-    with _timed("Source data fetching"):
-        try:
-            for item in source_data:
-                source = item["from"]
-                dest = Path(item["to"])
-                where_clause = item.get("where_clause") or "1=1"
+    # # ---- Download/copy source data ----------------------------------------------
+    # with _timed("Source data fetching"):
+    #     try:
+    #         for item in source_data:
+    #             source = item["from"]
+    #             dest = Path(item["to"])
+    #             where_clause = item.get("where_clause") or "1=1"
 
-                fetch_source(
-                    source=source,
-                    dest=Path(dest),
-                    where_clause=where_clause,
-                )
-        except Exception as e:
-            print(f"Failed to copy/download one or more layer: {e}")
+    #             fetch_source(
+    #                 source=source,
+    #                 dest=Path(dest),
+    #                 where_clause=where_clause,
+    #             )
+    #     except Exception as e:
+    #         print(f"Failed to copy/download one or more layer: {e}")
 
-    # ---- Create individual locators -----------------------------------------
-    with _timed("Individual locators"):
-        try:
-            for item in locator_data:
-                name = item["name"]
-                source_layer = item["source_layer"]
-                field_mapping = item["field_mapping"]
-                role = item["role"]
+    # # ---- Create individual locators -----------------------------------------
+    # with _timed("Individual locators"):
+    #     try:
+    #         for item in locator_data:
+    #             name = item["name"]
+    #             source_layer = item["source_layer"]
+    #             field_mapping = item["field_mapping"]
+    #             role = item["role"]
 
-                alt_name_table = item["alt_name_table"]
-                alt_name = item["alt_name"]
-                alt_name_fieldmap = item["alt_name_fieldmap"]
-                alt_role = item["alt_role"]
+    #             alt_name_table = item["alt_name_table"]
+    #             alt_name = item["alt_name"]
+    #             alt_name_fieldmap = item["alt_name_fieldmap"]
+    #             alt_role = item["alt_role"]
 
-                inpath = staged_layers.get(source_layer)
-                if inpath is None:
-                    raise RuntimeError(
-                        f"No staged path configured for source layer {source_layer!r}."
-                    )
+    #             inpath = staged_layers.get(source_layer)
+    #             if inpath is None:
+    #                 raise RuntimeError(
+    #                     f"No staged path configured for source layer {source_layer!r}."
+    #                 )
 
-                # Normalize field mapping
-                prim_fieldmap = _normalize_field_mapping(
-                    field_mapping=field_mapping,
-                    locrole=role,
-                    locsource=source_layer,
-                    type="primary")
-                alt_fieldmap = _normalize_field_mapping(
-                    field_mapping=alt_name_fieldmap,
-                    locrole=alt_role,
-                    locsource=alt_name,
-                    type="secondary")
+    #             # Normalize field mapping
+    #             prim_fieldmap = _normalize_field_mapping(
+    #                 field_mapping=field_mapping,
+    #                 locrole=role,
+    #                 locsource=source_layer,
+    #                 type="primary")
+    #             alt_fieldmap = _normalize_field_mapping(
+    #                 field_mapping=alt_name_fieldmap,
+    #                 locrole=alt_role,
+    #                 locsource=alt_name,
+    #                 type="secondary")
 
-                # Create locators
-                create_individual_loc(
-                    inpath=inpath,
-                    outpath=Path(args.write_to) / f"{name}.loc",
-                    field_mapping=prim_fieldmap,
-                    locrole=role,
-                    alt_name_table=alt_name_table,
-                    alt_field_mapping=alt_fieldmap
-                    )
-        except Exception as e:
-            print(f"Failed to build one or more individual locator: {e}")
+    #             create_individual_loc(
+    #                 inpath=inpath,
+    #                 outpath=Path(args.write_to) / f"{name}.loc",
+    #                 field_mapping=prim_fieldmap,
+    #                 locrole=role,
+    #                 alt_name_table=alt_name_table,
+    #                 alt_field_mapping=alt_fieldmap
+    #                 )
+    #     except Exception as e:
+    #         print(f"Failed to build one or more individual locator: {e}")
 
-    # ---- Create composite locators ------------------------------------------
-    with _timed("Composite locator creation"):
-        try:
-            locator_groups: dict[str, list[tuple[Path, str]]] = {
-                group: [
-                    (Path(args.write_to) / f"{locator_name}.loc", locator_config["role"])
-                    for locator_name, locator_config in content.items()
-                ]
-                for group, content in builds.items()
-            }
+    # # ---- Create composite locators ------------------------------------------
+    # with _timed("Composite locator creation"):
+    #     try:
+    #         locator_groups: dict[str, list[tuple[Path, str]]] = {
+    #             group: [
+    #                 (Path(args.write_to) / f"{locator_name}.loc", locator_config["role"])
+    #                 for locator_name, locator_config in content.items()
+    #             ]
+    #             for group, content in builds.items()
+    #         }
 
-            for group, locs in locator_groups.items():
-                if len(locs) > 1:
-                    create_composite_loc(
-                        locpath=Path(args.write_to) / f"{group}.loc",
-                        participants=locs,
-                    )
-                    print(f"Successfully created {group!r}.\n")
-                else:
-                    print(f"Skipping composite locator creation for {group!r} "
-                        f"because more than one locator is needed to create "
-                        f"a composite. {len(locs)!r} was provided.")
-                    continue
+    #         for group, locs in locator_groups.items():
+    #             if len(locs) > 1:
+    #                 create_composite_loc(
+    #                     locpath=Path(args.write_to) / f"{group}.loc",
+    #                     participants=locs,
+    #                 )
+    #                 print(f"Successfully created {group!r}.\n")
+    #             else:
+    #                 print(f"Skipping composite locator creation for {group!r} "
+    #                     f"because more than one locator is needed to create "
+    #                     f"a composite. {len(locs)!r} was provided.")
+    #                 continue
 
-        except Exception as e:
-            print(f"Failed to create one or more composite locator: {e}")
+    #     except Exception as e:
+    #         print(f"Failed to create one or more composite locator: {e}")
 
     # ---- Publish locators ---------------------------------------------------
     with _timed("Publish locators"):
