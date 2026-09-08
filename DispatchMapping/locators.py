@@ -11,6 +11,9 @@ Workflow:
     4. Publish all locators to the enterprise portal.
 
 For full documentation see: https://github.com/ShelbyCounty911/DispatchMapping
+
+By Bruno Blanco for Shelby County 9-1-1 of TN.
+Assisted by several Claude, Gemini, Copilot, and Chat GPT models.
 """
 
 import os
@@ -90,7 +93,16 @@ def _allow_unverified_partner_request():
 
 
 def _format_duration(seconds: float) -> str:
-    """Format a duration as 'X minutes and Y seconds' (or just seconds if under a minute)."""
+    """
+    Format a duration as 'X minutes and Y seconds' 
+    (or just seconds if under a minute).
+
+    Args:
+        seconds: float object representing time in seconds
+    
+    Returns:
+        f-string representing the formatted duration
+    """
     total_seconds = int(round(seconds))
     minutes, secs = divmod(total_seconds, 60)
     if minutes == 0:
@@ -107,14 +119,16 @@ def _normalize_url(source: str) -> str:
 
     Args:
         source: incoming URL
+
+    Returns:
+        normalized URL as a string
     """
     fixed_source = source
 
     if str(source).startswith("http") and "rest" in str(source):
         if not str(source)[-2].endswith("/") and not str(source)[-1].isdigit():
-            print(f"Warning: source URL of {source!r} does not include the "
-                f"layer index. Adding the default of '0' and procceeding. "
-                f"Update the URL in the config if this does not work")
+            print(f"\u26A0 Warning: source URL of {source!r} does not include "
+                  f"the layer index. Going with the default of '0'\u26A0")
             fixed_source = f"{source}/0"
 
     return fixed_source
@@ -124,6 +138,10 @@ def _resolve_paths(cfg: dict, base_dir: Path) -> dict:
     """
     Recursively resolve relative paths in the config against base_dir.
     
+    Args:
+        cfg: dictionary containing paths to be resolved
+        base_dir: base directory against which relative paths are resolved
+
     Return:
         dict of resolved paths
     """
@@ -148,7 +166,14 @@ def _resolve_paths(cfg: dict, base_dir: Path) -> dict:
 
 def _ensure_gdb(path: Path) -> None:
     """
-    Ensures that a File Geodatabase exists for a given dataset/layer path.
+    Ensures that a File GDB exists for a given dataset/layer path.
+
+    Args:
+        path: Path to the dataset/layer for which to ensure a File GDB exists.
+
+    Raises:
+        ValueError: If no .gdb folder is found in the given path.
+
     """
     path_obj = Path(path)
 
@@ -181,7 +206,9 @@ def _ensure_gdb(path: Path) -> None:
 
 
 def _release_arcpy_locks() -> None:
-    """Clear cache and reset ArcPy environment state to help release locks."""
+    """
+    Clear cache and reset ArcPy environment state to help release locks.
+    """
     try:
         arcpy.ClearWorkspaceCache_management()
     except Exception:
@@ -198,6 +225,10 @@ def _delete_locator(locname: str, path: Path) -> bool:
     Uses arcpy.management.Delete so the whole locator is removed as a unit —
     os.remove on the .loc leaves the .loz orphaned, which then confuses the
     next run's existence check.
+
+    Args:
+        locname: Name of the locator
+        path: Path to the locator files
 
     Return
         True if successful
@@ -512,7 +543,7 @@ def fetch_source(
 
         fixed_url = _normalize_url(str(source))
         try:
-            print(f"[{dest.stem}] Downloading {fixed_url}...")
+            print(f"Downloading {fixed_url!r} as {dest.stem!r}...")
             # Fetch data in throttled chunks
             with _allow_unverified_partner_request():
                 sdf = _fetch_layer_paginated(
@@ -533,7 +564,7 @@ def fetch_source(
                 else:
                     sdf.spatial.to_table(location=dest)
 
-                print(f"[{dest.stem}] Successfully downloaded {dest}\n")
+                print(f"\u2713 {dest.stem!r} Successfully downloaded\n")
 
         except Exception as e:
             print(f"Error fetching data from {fixed_url!r}")
@@ -544,7 +575,7 @@ def fetch_source(
 
         # ~~~~ 2.1: File Geodatabase (GDB) ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
         if source.parent.suffix.lower() == ".gdb" and not source.suffix:
-            print(f"[{dest.stem}] Copying {source!r}...")
+            print(f"Copying {source.parent}\\{source.name} as {dest.stem!r}...")
 
             # Exit early if the source gdb does not exist 
             if not arcpy.Exists(str(source)):
@@ -571,14 +602,13 @@ def fetch_source(
                     arcpy.conversion.ExportFeatures(
                         in_features=str(source),
                         out_features=str(dest),
-                        where_clause=where_clause)
+                        where_clause=where_clause)            
                 else:
                     arcpy.management.Copy(
                         in_data=str(source),
                         out_data=str(dest))
         
-                print(f"[{dest.stem}] Successfully copied '{source.name} "
-                      f"to '{dest}'\n")
+                print(f"\u2713 Successfully copied {dest.stem!r}\n")
             
             except Exception as exc:
                 print(f"Error copying {source.name!r} to "
@@ -594,9 +624,9 @@ def fetch_source(
 
         # ~~~~ 2.3 Warn about unsupported local file types ~~~~~~~~~~~~~~~~~~~~
         else:
-            print(f"{source!r} is a Path object, but it could not be verified "
-                    f"successfully. Expecting either a URL or a Path object "
-                    f"that includes the file type or the gdb and layer name.")
+            print(f"\u26A0 {source!r} is a Path object, but it could not be "
+                  f"verified successfully. Expecting either a URL or a path "
+                  f"that includes the file type or the gdb and layer name.")
 
 
 def create_individual_loc(
@@ -685,7 +715,8 @@ def create_individual_loc(
 
     built_loc, built_loz = _get_local_locator(outpath.parent, outpath.stem)
     if not (built_loc and built_loz):
-        print(f"[{outpath}] Build reported success but .loc/.loz pair is incomplete.")
+        print(f"\u26A0 [{outpath}] Build reported success but .loc/.loz pair "
+              f"is incomplete.")
         return False
 
     print(f"[{outpath.name}] created.\n")
@@ -881,7 +912,7 @@ def publish_locator(
             in_sd_file=sd_path,
             in_server=f"{ENTERPRISE_URL}/server",
         )
-        print(f"Service definition uploaded successfully for '{locname}'.")
+        print(f"\u2713 Service definition uploaded successfully for {locname!r}.")
 
     except arcpy.ExecuteError:
         print(f"ArcPy Execution Error for '{locname}':\n{arcpy.GetMessages(2)}")
@@ -944,7 +975,7 @@ def publish_locator(
             print(f"Warning: Could not move item to folder: {folder_exc}")
 
         item.sharing.sharing_level = sharing
-        print(f"Locator '{locname}' published and shared successfully.\n")
+        print(f"\u2713 Locator '{locname}' published and shared successfully.\n")
 
     except Exception as exc:
         print(
@@ -1140,7 +1171,7 @@ def main() -> None:
                         locpath=Path(args.write_to) / f"{group}.loc",
                         participants=locs,
                     )
-                    print(f"Successfully created {group!r}.\n")
+                    print(f"\u2713 Successfully created {group!r}")
                 else:
                     print(f"Skipping composite locator creation for {group!r} "
                         f"because more than one locator is needed to create "
