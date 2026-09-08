@@ -5,4 +5,3 @@ logs/
 .git/
 scripts/__pycache__/
 scripts/config.yaml
-scripts/config.yaml
