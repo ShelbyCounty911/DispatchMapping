@@ -10,9 +10,9 @@ title Dispatch Mapping: Rebuild and/or publish VTPKs and Locators
 
 :: ── Paths ──────────────────────────────────────────────────────────────
 set ARCPY_EXE=C:\Program Files\ArcGIS\Pro\bin\Python\envs\arcgispro-py3\python.exe
-set LOC_SCRIPT_PATH=C:\Automation\DispatchMapping\DispatchMapping\locators.py
-set VTPK_SCRIPT_PATH=C:\Automation\DispatchMapping\DispatchMapping\vectortilepackages.py
-set LOG_DIR=C:\Automation\DispatchMapping\Logs
+set LOC_SCRIPT_PATH=C:\Automation\DispatchMapping\scripts\locators.py
+set VTPK_SCRIPT_PATH=C:\Automation\DispatchMapping\scripts\vectortilepackages.py
+set LOG_DIR=C:\Automation\DispatchMapping\logs
 set LOG_FILE=%LOG_DIR%\vtpk_build_history.log
 set LOC_LOG=%LOG_DIR%\locators_run.log
 set VTPK_LOG=%LOG_DIR%\vtpks_run.log
