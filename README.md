@@ -27,10 +27,7 @@ This project orchestrates the complete lifecycle of geospatial data products req
 
 ### Prerequisites
 
-- **Python 3.7+**
-- **ArcGIS Pro** 2.8+ (for arcpy and Pro project support)
-- **ArcGIS Python API**: `pip install arcgis`
-- **Requests library**: `pip install requests`
+- **ArcGIS Pro** 2.8+ (provides Python, arcpy, the ArcGIS Python API, and the other libraries used by these scripts)
 - Saved ArcGIS authentication profiles for AGOL and Portal
 - Access to ArcGIS Enterprise (Portal) AND ArcGIS Online with publishing privileges
 - Source data layers: Address Points, Road Centerlines, and other required basemap layers
@@ -43,37 +40,51 @@ This project orchestrates the complete lifecycle of geospatial data products req
    cd DispatchMapping
    ```
 
-2. **Install Python dependencies**:
-   ```powershell
-   pip install arcgis requests
-   ```
+2. **Use the ArcGIS Pro Python environment**:
+   - Run the workflows with the Python environment included with ArcGIS Pro. No separate Python or package installation is required.
+   - The batch wrappers use `C:\Program Files\ArcGIS\Pro\bin\Python\envs\arcgispro-py3\python.exe` by default.
 
 3. **Configure authentication profiles**:
-   - Run `python setup.py` to create or refresh saved profiles for AGOL and Portal
+   - Run `python scripts\setup.py` to create or refresh saved profiles for AGOL and Portal
    - Credentials are stored securely in the ArcGIS configuration directory
    - Verify access to both ArcGIS Online and ArcGIS Enterprise (Portal)
 
 4. **Prepare ArcGIS Pro project**:
-   - Open `Dispatch Map.aprx` in ArcGIS Pro
+   - Open `Dispatch Map.aprx` in ArcGIS Pro (or equivalent project)
    - Verify maps are properly configured with required layers:
-	 - Map Index 0: WithoutImagery basemap (no imagery layer)
-	 - Map Index 1: WithImagery basemap (with imagery)
-	 - Map Index 2: RapidSOS_Style basemap (RapidSOS-optimized styling)
+     - Map Index 0: Map 1
+     - Map Index 1: Map 2
+     - ... and so on...
    - Ensure all source layers are accessible (Address Points, Road Centerlines, etc.)
    - Save the project
 
-5. **Edit configuration**:
-   - Open `vectortilepackages.py` and update parameters:
+5. **Create the local locator configuration**:
+   ```powershell
+   Copy-Item scripts\templates\config.yaml scripts\config.yaml
+   ```
+   - Replace every `REPLACE_ME_*` value in `scripts\config.yaml`.
+   - The locator script resolves relative source and destination paths relative to the configuration file.
+   - The VTPK section in the template is reserved and is not currently used.
+
+6. **Configure the VTPK workflow**: 
+
+   >Note: this section is actively being ported to the same process that's used for the locators section. The configuration below will become obsolete when this process is complete.
+   
+   - Open `scripts\vectortilepackages.py` and update the constants and publish configuration for the deployment:
 	 - `ROOT_DIR`: Automation root directory (e.g., `C:\Automation\DispatchMapping`)
-	 - `PROJ_PATH`: Path to ArcGIS Pro project directory (e.g., `E:\DispatchMapping`)
-	 - `AGOL_URL`: ArcGIS Online URL (default: `https://www.arcgis.com`)
-	 - `PORTAL_URL`: Internal Portal URL (e.g., `https://arcgis.shelbycounty911.org/portal`)
+	 - `PROJ_PATH`: Path to the ArcGIS Pro project directory (the current default is a network path)
+	 - `AGOL_URL` and `PORTAL_URL`: Service endpoints
+	 - `AGOL_PUBLISH_CONFIGS` and `PORTAL_PUBLISH_CONFIGS`: map indexes, package names, profiles, and stable ItemIDs
 	 - `MAX_WORKERS`: Thread pool size for cleanup tasks (default: 8)
 	 - `AUTH_TIMEOUT`: Authentication timeout in seconds (default: 30)
 
-6. **Run the pipeline**:
-   ```powershell
-   python vectortilepackages.py
+7. **Run the pipeline**:
+   
+   >Note: showing these as running in parallel here, but they can be ran individually as well
+
+   ```powershell 
+   Start-Process C:\Program Files\ArcGIS\Pro\bin\Python\envs\arcgispro-py3\python.exe scripts\locators.py
+   Start-Process C:\Program Files\ArcGIS\Pro\bin\Python\envs\arcgispro-py3\python.exe scripts\vectortilepackages.py
    ```
 
 ## Project Structure
@@ -81,22 +92,23 @@ This project orchestrates the complete lifecycle of geospatial data products req
 ```
 DispatchMapping/
 ├── README.md                          # This file — project documentation
-├── vectortilepackages.py              # Main VTPK rebuild pipeline
-├── locators.py                        # Address locator management
-├── setup.py                           # Authentication & connection setup
-├── setup.bat                          # Batch wrapper for setup
-├── locators_only.bat                  # Run locators only
-├── vectortilepackages_only.bat        # Run VTPK rebuild only
-├── locators_and_vtpk.bat              # Run both locators and VTPKs
-├── Dispatch Map.aprx                  # ArcGIS Pro project with vector maps
-│                                      # Must contain 3 maps at indices 0, 1, 2
-└── VectorTilePackages/                # Local VTPK storage (created at runtime)
-	└── VTPK_Data.gdb/                 # Temporary tile index geodatabase
+├── scripts/
+│   ├── locators.py                    # YAML-driven address locator workflow
+│   ├── vectortilepackages.py          # Main VTPK rebuild pipeline
+│   ├── setup.py                       # Authentication and connection setup
+│   ├── *.bat                          # Windows workflow wrappers
+│   └── templates/config.yaml          # Safe-to-copy locator configuration template
+├── scripts/config.yaml               # Local, ignored locator configuration
+├── locators/                          # Locator artifacts and staging data
+├── logs/                              # Runtime logs
+└── locators/data/locatordata.gdb/    # Locator staging data (created at runtime)
 ```
+
+The ArcGIS Pro project is not stored in this repository. The VTPK workflow currently expects `Dispatch Map.aprx` under the path configured by `PROJ_PATH`. Without `--write_to`, the locator script writes to the repository-level `Locators` directory; Windows treats that name as the same directory as `locators`. Again, this entire legacy setup is in the process of being changed.
 
 ## What This Project Does
 
-### 1. Vector Tile Package Rebuild (`vectortilepackages.py`)
+### 1. Vector Tile Package Rebuild (`scripts/vectortilepackages.py`)
 
 Automatically creates, publishes, and manages vector tile packages for web-based dispatch mapping. This is the primary component of the pipeline.
 
@@ -156,16 +168,18 @@ Examples:
 - Production titles like `Basemap_WithImagery` don't match (no trailing underscore) and are protected
 - Items not matching any pattern are never touched, even in the same folder
 
-### 2. Address Locator Management (`locators.py`)
+### 2. Address Locator Management (`scripts/locators.py`)
 
-Maintains geocoding services used by dispatch for address lookup and verification:
+Maintains geocoding services used by dispatch for address lookup and verification. The workflow is configured through YAML and:
 
-- **Rebuilds locators** from source geodatabases (address points, road centerlines)
+- **Stages source data** from local datasets or ArcGIS REST feature layers
+- **Rebuilds locators** from staged geodatabases (address points, road centerlines, POIs, and distance markers)
+- **Builds composite locators** from the individual locator definitions
 - **Publishes services** to both ArcGIS Online and Portal
 - **Manages sharing** and permissions for dispatch users
 - **Cleans up** old versions to reduce clutter
 
-### 3. Setup & Authentication (`setup.py`)
+### 3. Setup & Authentication (`scripts/setup.py`)
 
 Establishes and maintains secure connections to ArcGIS services:
 
@@ -178,12 +192,12 @@ Establishes and maintains secure connections to ArcGIS services:
 
 ### Critical Parameters
 
-Edit these in `vectortilepackages.py`:
+Edit these in `scripts\vectortilepackages.py`:
 
 ```python
 # Directory paths
 ROOT_DIR = "C:\\Automation\\DispatchMapping"    # Automation root
-PROJ_PATH = "E:\\DispatchMapping"               # ArcGIS Pro project directory
+PROJ_PATH = r"\\sc911-gis01\gis\DispatchMapping" # ArcGIS Pro project directory
 
 # Service URLs
 AGOL_URL = "https://www.arcgis.com"
@@ -196,7 +210,7 @@ AUTH_TIMEOUT = 30                  # Seconds before auth timeout
 
 ### Logging Configuration
 
-Set logging level in `vectortilepackages.py`:
+Set logging level in `scripts\vectortilepackages.py`:
 
 ```python
 logging.basicConfig(
@@ -205,55 +219,60 @@ logging.basicConfig(
 )
 ```
 
-### Environment Variables
-
-Optional runtime overrides:
-
-```powershell
-$env:AUTH_TIMEOUT = "30"
-$env:MAX_WORKERS = "8"
-```
+The VTPK script reads these values from its Python constants; it does not currently
+support environment-variable overrides.
 
 ## Usage
 
 ### Run Complete Pipeline
 
 ```powershell
-python vectortilepackages.py
+python scripts\vectortilepackages.py
 ```
 
-Runs all three phases: build, publish, and cleanup.
+The VTPK workflow builds packages sequentially, publishes them, and then cleans up
+staging items. The combined batch wrapper runs the locator and VTPK workflows in
+parallel, so those two workflows may overlap.
 
 ### Run Individual Components
 
 ```powershell
 # Vector tile packages only
-python vectortilepackages.py
+C:\Program Files\ArcGIS\Pro\bin\Python\envs\arcgispro-py3\python.exe scripts\vectortilepackages.py
 
 # Address locators only
-python locators.py
+C:\Program Files\ArcGIS\Pro\bin\Python\envs\arcgispro-py3\python.exe scripts\locators.py
+
+# Address locators with explicit configuration and output directory
+C:\Program Files\ArcGIS\Pro\bin\Python\envs\arcgispro-py3\python.exe scripts\locators.py --config scripts\config.yaml --write_to locators
 
 # Setup and authentication
-python setup.py
+C:\Program Files\ArcGIS\Pro\bin\Python\envs\arcgispro-py3\python.exe scripts\setup.py
 ```
 
 ### Batch Wrappers
 
-For Windows scheduled tasks or quick execution:
+For Windows scheduled tasks or quick execution, the wrappers are in `scripts\`:
 
 ```powershell
 # Complete pipeline (locators + VTPKs)
-.\locators_and_vtpk.bat
+.\scripts\locators_and_vtpk.bat
 
 # Vector tile packages only
-.\vectortilepackages_only.bat
+.\scripts\vectortilepackages_only.bat
 
 # Address locators only
-.\locators_only.bat
+.\scripts\locators_only.bat
 
 # Setup/authentication
-.\setup.bat
+.\scripts\setup.bat
 ```
+
+The batch files currently contain hardcoded paths from the pre-reorganization
+layout (`C:\Automation\DispatchMapping\DispatchMapping\...`). Update those
+variables before using them on the current repository layout, or invoke the
+Python scripts directly as shown above. `locators_and_vtpk.bat` starts both
+workflows concurrently and waits for both exit-code files.
 
 ### Scheduled Execution (Windows Task Scheduler)
 
@@ -266,7 +285,7 @@ $trigger = New-ScheduledTaskTrigger -Daily -At "02:00"
 # Create action to run Python script
 $action = New-ScheduledTaskAction `
 	-Execute "python.exe" `
-	-Argument "C:\Automation\DispatchMapping\vectortilepackages.py"
+   -Argument "C:\Automation\DispatchMapping\scripts\vectortilepackages.py"
 
 # Register scheduled task
 $task = Register-ScheduledTask `
@@ -323,7 +342,7 @@ The script enforces a 30-second authentication timeout to prevent hanging in aut
 - Configuration directory not writable
 
 **Solutions**:
-1. Re-run setup: `python setup.py`
+1. Re-run setup: `python scripts\setup.py`
 2. Verify credentials haven't expired in AGOL/Portal
 3. Check network connectivity
 4. Ensure ArcGIS configuration directory (`%APPDATA%\ESRI\ArcGISRuntimeSDK`) is writable
@@ -354,7 +373,7 @@ The script enforces a 30-second authentication timeout to prevent hanging in aut
 
 ### VTPK File Not Found
 
-**Error**: `Expected VTPK file not found: E:\DispatchMapping\VectorTilePackages\WithImagery.vtpk`
+**Error**: `Expected VTPK file not found under the configured project path`
 
 **Causes**:
 - `PROJ_PATH` points to wrong directory
@@ -363,12 +382,12 @@ The script enforces a 30-second authentication timeout to prevent hanging in aut
 - Map contains invalid or missing layers
 
 **Solutions**:
-1. Verify `PROJ_PATH` in `vectortilepackages.py` matches actual project location
+1. Verify `PROJ_PATH` in `scripts\vectortilepackages.py` matches the actual project location
 2. Ensure `VectorTilePackages` folder exists (script creates if missing)
 3. Open `Dispatch Map.aprx` and verify maps exist at configured indices:
    - Index 0, 1, 2 should have maps with vector tile layers
 4. Verify all source layers (address points, road centerlines, etc.) are present and valid
-5. Test build manually: `python -c "from vectortilepackages import create_vtpk; create_vtpk('E:\\DispatchMapping', 'Dispatch Map.aprx', 0, 'WithoutImagery')"`
+5. Test the script manually with the configured ArcGIS Pro Python environment: `python scripts\vectortilepackages.py`
 
 ### Permission Denied on Cleanup
 
@@ -382,18 +401,16 @@ The script enforces a 30-second authentication timeout to prevent hanging in aut
 3. Check sharing permissions allow deletion
 4. If using a service account, ensure it has publishing privileges
 
-### arcpy Module Not Found
+### ArcGIS Pro Python Environment Not Found
 
 **Error**: `ModuleNotFoundError: No module named 'arcpy'`
 
 **Causes**:
-- arcpy not installed or not in Python path
-- Using wrong Python environment (not the one bundled with ArcGIS Pro)
+- The script is being run with a Python environment other than the one bundled with ArcGIS Pro
+- ArcGIS Pro is not installed or its Python environment path is unavailable
 
 **Solutions**:
-1. Use Python bundled with ArcGIS Pro (usually at `C:\Program Files\ArcGIS\Pro\bin\Python`)
-2. Or install arcpy: `pip install arcpy` (requires ArcGIS Pro or standalone installation)
-3. Verify installation: `python -c "import arcpy; print(arcpy.__version__)"`
+1. Use Python bundled with ArcGIS Pro (usually at `C:\Program Files\ArcGIS\Pro\bin\Python`). Download ArcGIS Pro if necessary
 
 ### Items Not Deleted During Cleanup
 
@@ -494,9 +511,8 @@ The script enforces a 30-second authentication timeout to prevent hanging in aut
 ## General Requirements
 
 ✅ **Software**:
-- Python 3.7+ with ArcGIS Pro environment
 - ArcGIS Pro 2.8+ (standard or advanced licensing)
-- No additional Python packages required beyond arcgis and requests
+- The ArcGIS Pro installation provides Python and all libraries required by these scripts
 
 ✅ **Access & Infrastructure**:
 - ArcGIS Online organization with publishing privileges
@@ -533,11 +549,32 @@ https://github.com/ShelbyCounty911/DispatchMapping
 
 ## License
 
-N/A. For internal use only.
+This is free and unencumbered software released into the public domain.
+
+Anyone is free to copy, modify, publish, use, compile, sell, or
+distribute this software, either in source code form or as a compiled
+binary, for any purpose, commercial or non-commercial, and by any
+means.
+
+In jurisdictions that recognize copyright laws, the author or authors
+of this software dedicate any and all copyright interest in the
+software to the public domain. We make this dedication for the benefit
+of the public at large and to the detriment of our heirs and
+successors. We intend this dedication to be an overt act of
+relinquishment in perpetuity of all present and future rights to this
+software under copyright law.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS BE LIABLE FOR ANY CLAIM, DAMAGES OR
+OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
+ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+OTHER DEALINGS IN THE SOFTWARE.
 
 ---
 
 **Version**: 2.0
-**Last Updated**: 2024
+**Last Updated**: September 8th, 2026
 **Maintained By**: Shelby County 911 GIS/IT
 **Project**: https://github.com/ShelbyCounty911/DispatchMapping
