@@ -1,6 +1,10 @@
 """
-Rebuilds vector tile packages for use in dispatch mapping apps.
-For documentation and requirements, see:
+Builds/rebuilds vector tile packages for use in dispatch mapping apps.
+
+By Bruno Blanco for Shelby County 9-1-1 of TN.
+Assisted by several Claude, Gemini, Copilot, and Chat GPT models.
+
+For full documentation, see:
 https://github.com/ShelbyCounty911/DispatchMapping
 """
 
