@@ -1,5 +1,8 @@
-/Locators
-/VectorTilePackages
-/Logs
+locators/
+vectortilepackages/
+logs/
 .vscode/
-DispatchMapping/__pycache__/
+.git/
+scripts/__pycache__/
+scripts/config.yaml
+scripts/config.yaml
