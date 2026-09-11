@@ -1003,7 +1003,7 @@ def main() -> None:
                     help="Path to config file that has additional settings.")
     ap.add_argument("--workspace", default=def_workspace,
                     help="Workspace project dir.")
-    ap.add_argument("--write_to", default=def_workspace.parent / "Locators",
+    ap.add_argument("--write_to", default=def_workspace.parent / "locators",
                     help="Dir where locators are saved")
     args = ap.parse_args()
 
