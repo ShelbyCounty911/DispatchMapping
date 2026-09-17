@@ -6,3 +6,4 @@ logs/
 scripts/__pycache__/
 scripts/config.yaml
 vtpks/
+project/
