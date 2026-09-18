@@ -245,9 +245,9 @@ def _timed(label: str):
         yield
     finally:
         elapsed = time.perf_counter() - start
-        print("\n~~~~~~")
+        print("\n~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~")
         print(f"{label} took {_format_duration(elapsed)}", file=sys.stderr)
-        print("~~~~~~\n")
+        print("~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~")
 
 
 def _validate_config(cfg):
@@ -562,7 +562,7 @@ def create_vtpk(
     # ~~~~ Step 2: Create the vector tile package ~~~~~
     try:
         print(f"Creating vector tile package at {vtpk.parent}"
-              f"for map '{proj_map.name}'")
+              f" for map '{proj_map.name}'")
         arcpy.CreateVectorTilePackage_management(
             in_map=proj_map,    # type: ignore
             output_file=vtpk,
@@ -679,14 +679,14 @@ def replace_service_with_retry(
                 to_replace_id=itemid,
                 replacement_id=service_id,
             )
-            print(f"replace_service succeeded for '{name}' on attempt {attempt}.")
+            print(f"{name!r} successfully replaced on attempt {attempt}.")
             return True
         except Exception as exc:
             print(
                 f"replace_service attempt {attempt}/{max_attempts} failed for '{name}': {exc}"
             )
             if attempt < max_attempts:
-                print(f"  Waiting {wait}s before retry...")
+                # print(f"  Waiting {wait}s before retry...")
                 time.sleep(wait)
                 wait *= 2  # Exponential backoff: 15s, 30s, 60s, 120s...
 
@@ -698,7 +698,9 @@ def publish_vtpk(
         itemid: str,
         vtpk: Path,
         description: str,
-        gis: GIS):
+        gis: GIS,
+        sharing: str = "ORG",
+        ):
     """
     Publish a Vector Tile Package (VTPK) to the GIS.
 
@@ -707,19 +709,15 @@ def publish_vtpk(
         vtpk (Path):            Path to the VTPK file.
         description (str):      Description for the VTPK item.
         gis (GIS):              Authenticated GIS object.
+        sharing (str):          Sharing level for the published item (e.g., "ORG", "PUBLIC").
 
     Returns:
         Item: The published service item if successful, None otherwise.
     """
-    # PENDING: document this elsewhere. Likely in the readme
-    # The VTPK filename is intentionally not timestamped (see create_vtpk).
-    # AGOL derives the published service name from this filename, and
-    # webmaps embed the resulting URL in their JSON; a stable filename
-    # produces a stable URL.
-
     date_time = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
+    temporary_service_name = f"{vtpk.stem}_{date_time}"
     item_properties = {
-        "title": f"Basemap_{vtpk.stem}_{date_time}",
+        "title": vtpk.stem,
         "tags": "VTPK",
         "type": "Vector Tile Package",
         "category": "Vector Tile Package",
@@ -739,6 +737,7 @@ def publish_vtpk(
     )
 
     try:
+        print(f"Starting update for '{vtpk.stem}'...")
         vtpk_item = folder.add(item_properties, vtpk)
         if not vtpk_item:
             print(f"ERROR: Could not upload '{vtpk}'")
@@ -749,8 +748,11 @@ def publish_vtpk(
             vtpk_item.result() if hasattr(vtpk_item, "result") else vtpk_item
         )
 
-        # Publish. The service name is derived from the VTPK filename
-        vtpk_service_item = vtpk_item.publish()
+        # Publish under a unique temporary name. The production service keeps
+        # its stable name and URL when replaceService consumes this item.
+        vtpk_service_item = vtpk_item.publish(
+            publish_parameters={"name": temporary_service_name}
+        )
 
         # Check if the publish operation returned a valid service item
         if vtpk_service_item is None:
@@ -771,8 +773,8 @@ def publish_vtpk(
                 service_item = gis.content.get(service_id)
                 if service_item and getattr(service_item, "title", None) is not None:
                     service_ready = True
-                    print(f"Service '{vtpk.stem}' is ready after "
-                          f"{attempt * wait_interval} seconds.")
+                    # print(f"Service '{vtpk.stem}' is ready after "
+                    #       f"{attempt * wait_interval} seconds.")
                     break
             except Exception as exc:
                 print(f"Attempt {attempt + 1}: Service not ready yet -- {exc}")
@@ -824,11 +826,11 @@ def publish_vtpk(
                     replaced_item = gis.content.get(itemid)
                     if replaced_item:
                         replaced_item.update({"title": vtpk.stem})
-                        replaced_item.sharing.sharing_level = SharingLevel.ORG
+                        replaced_item.sharing.sharing_level = (
+                            SharingLevel.ORG if sharing.upper() == "ORG" else SharingLevel.EVERYONE)
 
                     print(
-                        f"Successfully published '{vtpk.stem}_{date_time}' "
-                        f"in {gis.url}"
+                        f"\u2713 Successfully published '{vtpk.stem}' in {gis.url}\n"
                     )
                 # If all retries failed, the temp service is left in place and
                 # the error has already been printed by replace_service_with_retry.
@@ -839,13 +841,15 @@ def publish_vtpk(
             # No itemid — fresh publish path
             try:
                 vtpk_service_item.update({"title": vtpk.stem})
-                vtpk_service_item.sharing.sharing_level = SharingLevel.ORG
-                vtpk_item.sharing.sharing_level = SharingLevel.ORG
+                vtpk_service_item.sharing.sharing_level = (
+                    SharingLevel.ORG if sharing.upper() == "ORG" else SharingLevel.EVERYONE)
+                vtpk_item.sharing.sharing_level = (
+                    SharingLevel.ORG if sharing.upper() == "ORG" else SharingLevel.EVERYONE)
 
                 print(
-                    f"Successfully published fresh layer "
+                    f"\u2713 Successfully published fresh layer "
                     f"'{vtpk.stem}' in {gis.url} "
-                    f"with new ItemID: {service_id}"
+                    f"with new ItemID: {service_id}\n"
                 )
             except Exception as exc:
                 print(f"\u26A0 Could not finalize fresh publish for "
@@ -853,7 +857,7 @@ def publish_vtpk(
                 traceback.print_exc()
 
     except Exception as exc:
-        print(f"[ERROR] publish_vtpk failed for '{vtpk.stem}':")
+        print(f"\u2718 [ERROR] publish_vtpk failed for '{vtpk.stem}'\n")
         traceback.print_exc()
         return None
 
@@ -984,16 +988,16 @@ def main():
     try:
         # Fetch shared and individual configurations from the yaml config. Empty dicts if not provided
         shared_configs = cfg["vtpks"].get("shared", {})
-        individual_configs = cfg["vtpks"].get("individual", {})
+        # individual_configs = cfg["vtpks"].get("individual", {})   # PENDING
 
         yaml_config = []
-        shared_login = None
         # Path 1: shared configs (not exclusive, path 2 can also be processed)
         # Used for groups of vector tile packages that share the same configuration
         if shared_configs:
 
             # NOTE: tileindex is only used as a flag for shared vtpk builds
             profile = shared_configs.get("profile", "agol")
+            sharing = shared_configs.get("sharing", "ORG")
             url = shared_configs.get("url")
             project = shared_configs.get("project")
             builds = shared_configs.get("builds", {})
@@ -1010,6 +1014,7 @@ def main():
                     "project": project,
                     "map_index": map_index,
                     "profile": profile,
+                    "sharing": sharing,
                     "url": url,
                     "replace_id": replace_id,
                     "description": description,
@@ -1086,9 +1091,9 @@ def main():
                     itemid = item["replace_id"],
                     vtpk = Path(args.write_to, f"{item['vtpk_name']}.vtpk"),
                     description = item["description"],
+                    sharing = item["sharing"],
                     gis = pshared_login, # type: ignore
                     )
-                print(f"\u2713 {item["replace_id"]!r} shared successfully.")
 
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     # Phase 3: Cleanup hosted files
