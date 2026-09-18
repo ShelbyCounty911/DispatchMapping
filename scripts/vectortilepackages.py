@@ -2,10 +2,13 @@
 Builds/rebuilds vector tile packages for use in dispatch mapping apps.
 
 By Bruno Blanco for Shelby County 9-1-1 of TN.
-Assisted by several Claude, Gemini, Copilot, and Chat GPT models.
+Assisted by several AI models; including:
+Claude, Gemini, Chat GPT, and Github Copilot.
 
 For full documentation, see:
 https://github.com/ShelbyCounty911/DispatchMapping
+
+Version: 2.0.0, 2026-9-18
 """
 
 import datetime
@@ -22,25 +25,18 @@ import argparse
 import yaml
 import sys
 import shutil
-from collections import Counter
+from typing import Any, Callable
 
 from contextlib import contextmanager
 
 import arcpy
 from arcgis.gis import GIS, SharingLevel
 
-
 # ---------------------------------------------------------------------------
-# Critical parameters — edit as needed
+# Constants and logging settings
 # ---------------------------------------------------------------------------
-
-ROOT_DIR = "C:\\Automation\\DispatchMapping"
-PROJ_PATH = r"\\sc911-gis01\gis\DispatchMapping"  # Different location because of space considerations
-# MAX_WORKERS = 8                    # For multithreading - adjust as needed
-# AUTH_TIMEOUT = 30                  # Seconds to wait for GIS authentication before giving up
-
-# AGOL_URL = "https://www.arcgis.com"
-# PORTAL_URL = "https://arcgis.shelbycounty911.org/portal"
+# Threads used for the remote cleanup pass (deletes are independent, thread-safe calls).
+MAX_WORKERS = 8
 
 # Workspace settings
 logging.basicConfig(
@@ -50,7 +46,7 @@ logging.basicConfig(
 arcpy.env.overwriteOutput = True
 
 # -----------------------------------------------------------------------------
-# Helpers
+# Helpers and small functions
 # -----------------------------------------------------------------------------
 
 def _capture_unc_layer_sources(aprx_path: Path) -> dict:
@@ -322,122 +318,54 @@ def _validate_config(cfg):
         print(f"Configuration validation passed.\n")
         return True
 
-AGOL_PUBLISH_CONFIGS = [
-    {
-        "vtpkname": "WithoutImagery",
-        "map_index": 0,
-        "itemid": "83e53d1924b34a63a3d99752e6c297ff",
-        "prof": "agol",
-    },
-    {
-        "vtpkname": "WithImagery",
-        "map_index": 1,
-        "itemid": "7980f41ad89442129a2f1c1e29a980b8",
-        "prof": "agol",
-    },
-    {
-        "vtpkname": "RapidSOS_Style",
-        "map_index": 2,
-        "itemid": "4e4e5af53c1c415bb0b20f79c592993a",
-        "prof": "agol",
-    },
-]
-
-# Portal-only publishes run after the main VTPK loop
-PORTAL_PUBLISH_CONFIGS = [
-    {
-        "itemid": "354ba12331c24227afc4577d3de2498e",
-        "vtpkname": "RapidSOS_Style",
-        "prof": "portal",
-    },
-    {
-        "itemid": "1ccc46285df14be3be2468ecf67c0feb",
-        "vtpkname": "WithImagery",
-        "prof": "portal",
-    },
-]
-
-# Stable service item IDs that must never be deleted, keyed by profile.
-# These are the ItemIDs whose tile content gets replaced in-place each run
-# so that apps referencing them by ID continue to work.
-_STABLE_SERVICE_IDS: dict[str, frozenset] = {
-    prof: frozenset(
-        cfg["itemid"]
-        for cfg in (*AGOL_PUBLISH_CONFIGS, *PORTAL_PUBLISH_CONFIGS)
-        if cfg["prof"] == prof
-    )
-    for prof in ("agol", "portal")
-}
-
-# (prof, layer_type) — drives which (profile, type) combinations cleanup
-# walks. The actual decision of *which items to delete* lives in
-# _CLEANUP_TARGETS, which is derived from the publish configs below so
-# that cleanup is additive: only items matching a configured pattern are
-# eligible for deletion. Anything unrelated is safe by default.
-CLEANUP_CONFIGS = [
-    ("agol",   "Vector Tile Package"),
-    ("agol",   "Vector Tile Layer"),
-    ("portal", "Vector Tile Package"),
-    ("portal", "Vector Tile Layer"),
-]
-
-DESC = (
-    "Basemap of Shelby County, TN in the form of a vector tile layer. "
-    "This basemap includes layers like address points and road centerlines "
-    "that are critical for 9-1-1 call taking. \n"
-    "This basemap is intended to be used as a background for "
-    "dispatch mapping applications"
-)
-
-
 # ---------------------------------------------------------------------------
 # Cleanup target derivation
 # ---------------------------------------------------------------------------
 
-def _build_cleanup_targets(
-    *config_lists: list[dict],
-) -> dict[str, dict[str, list[dict]]]:
-    """Derive cleanup match patterns from the publish configs.
+def _cleanup_task(args):
+    """Worker wrapper for hosted_file_cleanup, used by the thread pool.
 
-    For each (prof, vtpkname) pair, register two patterns:
-      - Vector Tile Package items: match on filename '<vtpkname>.vtpk'
+    Args:
+        args (tuple): (layer_type, gis, targets, protected_ids)
+    """
+    layer_type, gis, targets, protected_ids = args
+    hosted_file_cleanup(
+        layer_type=layer_type,
+        gis=gis,
+        targets=targets,
+        protected_ids=protected_ids,
+    )
+    return layer_type
+
+def _build_cleanup_targets(yaml_config: list[dict]) -> dict[str, list[dict]]:
+    """
+    Derive cleanup match patterns from the config-driven VTPK builds.
+
+    For each vtpk_name in yaml_config, registers two patterns:
+      - Vector Tile Package items: match on filename '<vtpk_name>.vtpk'
         (item.name on a published VTPK is its source filename)
-      - Vector Tile Layer items: match on title prefix
-        'Basemap_<vtpkname>_' which catches transient staging titles
-        like 'Basemap_WithImagery_20260506121530'.
+      - Vector Tile Layer items: match on title prefix '<vtpk_name>.vtpk'
 
     The protected production items (whose desired_title is exactly
-    'Basemap_<vtpkname>' with no trailing underscore) do not match the
+    '<vtpk_name>.vtpk' with no trailing underscore) do not match the
     title_prefix pattern, so they're naturally excluded. They're also
-    filtered out explicitly via _STABLE_SERVICE_IDS as belt-and-suspenders.
+    filtered out explicitly via their replace_id as belt-and-suspenders.
     """
-    targets: dict[str, dict[str, list[dict]]] = {}
-    seen: set[tuple[str, str]] = set()
+    targets: dict[str, list[dict]] = {
+        "Vector Tile Package": [],
+        "Vector Tile Layer":   [],
+    }
 
-    for cfg_list in config_lists:
-        for cfg in cfg_list:
-            key = (cfg["prof"], cfg["vtpkname"])
-            if key in seen:
-                continue
-            seen.add(key)
-
-            prof_targets = targets.setdefault(cfg["prof"], {
-                "Vector Tile Package": [],
-                "Vector Tile Layer":   [],
-            })
-            prof_targets["Vector Tile Package"].append(
-                {"match": "name", "value": f"{cfg['vtpkname']}.vtpk"}
-            )
-            prof_targets["Vector Tile Layer"].append(
-                {"match": "title_prefix", "value": f"Basemap_{cfg['vtpkname']}_"}
-            )
+    for item in yaml_config:
+        vtpk_name = item["vtpk_name"]
+        targets["Vector Tile Package"].append(
+            {"match": "name", "value": f"{vtpk_name}.vtpk"}
+        )
+        targets["Vector Tile Layer"].append(
+            {"match": "title_prefix", "value": f"{vtpk_name}.vtpk"}
+        )
 
     return targets
-
-
-_CLEANUP_TARGETS = _build_cleanup_targets(
-    AGOL_PUBLISH_CONFIGS, PORTAL_PUBLISH_CONFIGS,
-)
 
 
 def _item_matches_targets(item, patterns: list[dict]) -> bool:
@@ -521,7 +449,7 @@ def get_gis(
 
 
 # ---------------------------------------------------------------------------
-# Functions
+# Primary Functions
 # ---------------------------------------------------------------------------
 
 def cleanup_local_files(dirpath, filetype, pattern, del_index):
@@ -708,7 +636,7 @@ def replace_service_via_rest(
     resp.raise_for_status()
     body = resp.json()
 
-    # AGOL returns 200 OK with an embedded error object on logical failures.
+    # Server returns 200 OK with an embedded error object on logical failures.
     if "error" in body:
         err = body["error"]
         raise RuntimeError(
@@ -772,13 +700,13 @@ def publish_vtpk(
         description: str,
         gis: GIS):
     """
-    Publishes a Vector Tile Package (VTPK) to the GIS.
+    Publish a Vector Tile Package (VTPK) to the GIS.
 
     Args:
-        itemid (str):   Item ID of the VTPK to publish.
-        vtpk (Path):    Path to the VTPK file.
-        description (str): Description of the VTPK.
-        gis (GIS):      Authenticated GIS object.
+        itemid (str):           Item ID of the VTPK to publish.
+        vtpk (Path):            Path to the VTPK file.
+        description (str):      Description for the VTPK item.
+        gis (GIS):              Authenticated GIS object.
 
     Returns:
         Item: The published service item if successful, None otherwise.
@@ -796,7 +724,9 @@ def publish_vtpk(
         "type": "Vector Tile Package",
         "category": "Vector Tile Package",
         "description": description,
-        "override": True,
+        # Overwrite any existing item with the same filename in this folder
+        # instead of failing with 'Item with this filename already exists'.
+        "overwrite": True,
     }
 
     # Create hosted folder if needed
@@ -868,7 +798,7 @@ def publish_vtpk(
                 # the lock has cleared before the first replace attempt, avoiding
                 # wasted retries against a server that will reject us regardless.
                 pre_replace_wait = 60
-                print(f"Waiting {pre_replace_wait}s for AGOL lock to clear "
+                print(f"Waiting {pre_replace_wait}s for lock to clear "
                       f"on '{vtpk.stem}'...")
                 time.sleep(pre_replace_wait)
 
@@ -945,8 +875,8 @@ def hosted_file_cleanup(layer_type, gis, targets, protected_ids=frozenset()):
         gis (GIS):           An already-authenticated GIS object. Must be
                              instantiated on the main thread. See publish_vtpk
                              docstring for details.
-        targets (list[dict]): Pattern list from _CLEANUP_TARGETS for this
-                              (profile, layer_type). Empty list = no-op.
+        targets (list[dict]): Pattern list from _build_cleanup_targets() for
+                              this layer_type. Empty list = no-op.
         protected_ids (set):  Item IDs to preserve regardless of pattern match.
     """
     if not targets:
@@ -992,61 +922,26 @@ def hosted_file_cleanup(layer_type, gis, targets, protected_ids=frozenset()):
             print(f"Error deleting item {item.title}: {exc}")
 
 
-# def _publish_task(cfg, description, gis_map):
-#     """Worker wrapper for publish_vtpk, used by the thread pool.
+def run_with_thread_pool(
+        tasks: list,
+        worker_fn: Callable[[Any], Any],
+        label: str,
+        ):
+    """Submit a list of tasks to a ThreadPoolExecutor and surface any errors.
 
-#     Args:
-#         cfg (dict):      A VTPK config entry with 'itemid', 'vtpkname',
-#                          and 'prof' keys.
-#         description str: Description text forwarded to publish_vtpk.
-#         gis_map (dict):  Map of profile name -> authenticated GIS object.
-#     """
-#     gis = gis_map[cfg["prof"]]
-#     publish_vtpk(
-#         itemid=cfg["itemid"],
-#         name=cfg["vtpkname"],
-#         description=description,
-#         gis=gis,
-#     )
-#     return cfg["vtpkname"]
-
-
-# def _cleanup_task(args):
-#     """Worker wrapper for hosted_file_cleanup, used by the thread pool.
-
-#     Args:
-#         args (tuple): (prof, layer_type, gis, targets, protected_ids)
-#     """
-#     prof, layer_type, gis, targets, protected_ids = args
-#     hosted_file_cleanup(
-#         layer_type=layer_type,
-#         gis=gis,
-#         targets=targets,
-#         protected_ids=protected_ids,
-#     )
-#     return f"{prof}/{layer_type}"
-
-
-# def run_with_thread_pool(
-#         tasks: list,
-#         worker_fn: callable,
-#         label: str,
-#         ):
-#     """Submit a list of tasks to a ThreadPoolExecutor and surface any errors.
-
-#     Args:
-#         tasks:     Iterable of task arguments passed individually to worker_fn.
-#         worker_fn: Callable that accepts a single task argument.
-#         label:     Human-readable label used in progress/error messages.
-#     """
-#     with ThreadPoolExecutor(max_workers=8) as executor:
-#         futures = {executor.submit(worker_fn, task): task for task in tasks}
-#         for future in as_completed(futures):
-#             try:
-#                 result = future.result()
-#                 print(f"[{label}] Completed: {result}")
-#             except Exception as exc:
-#                 print(f"[{label}] Task failed: {exc}")
+    Args:
+        tasks:     Iterable of task arguments passed individually to worker_fn.
+        worker_fn: Callable that accepts a single task argument.
+        label:     Human-readable label used in progress/error messages.
+    """
+    with ThreadPoolExecutor(max_workers=MAX_WORKERS) as executor:
+        futures = {executor.submit(worker_fn, task): task for task in tasks}
+        for future in as_completed(futures):
+            try:
+                result = future.result()
+                print(f"[{label}] Completed: {result}")
+            except Exception as exc:
+                print(f"[{label}] Task failed: {exc}")
 
 # ---------------------------------------------------------------------------
 # Main
@@ -1092,6 +987,7 @@ def main():
         individual_configs = cfg["vtpks"].get("individual", {})
 
         yaml_config = []
+        shared_login = None
         # Path 1: shared configs (not exclusive, path 2 can also be processed)
         # Used for groups of vector tile packages that share the same configuration
         if shared_configs:
@@ -1128,13 +1024,12 @@ def main():
 
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     # Phase 1: Build vector tile packages
-    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    
+    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~  
        
-    if shared_configs:
-        with _timed("Vector Tile Package processing. Shared config stream"):
+    if shared_configs and yaml_config:
+        with _timed("Shared VTPK processing. Shared config stream"):
 
-             # Step 1.1: Copy network data if necessary (detected if network paths are used) 
+             # 1.1: Copy network data if necessary (detected if network paths are used) 
             project = Path(shared_configs.get("project"))
             if project.is_absolute() and (project.drive.startswith(r'\\') 
                                         or project.drive.startswith(r'//')):
@@ -1147,7 +1042,7 @@ def main():
                 if copied_dir is not None:
                     project = copied_dir / aprx_name
 
-            # Step 1.2: Build unified vector tile index if specified
+            # 1.2: Build unified vector tile index if specified
             # NOTE: This section only runs if a shared tile index is specified
             sharedconfig_flag = cfg["vtpks"]["shared"].get("tileindex", True)
             s_index = Path(args.write_to, "vtpk_data.gdb", "shared_tileindex")
@@ -1157,7 +1052,7 @@ def main():
                     map_index=0,
                     out_fc=s_index)
 
-            # Step 1.3: Build vector tile packages
+            # 1.3: Build vector tile packages
             for item in yaml_config:
                 create_vtpk(
                     proj_path=project,
@@ -1166,89 +1061,79 @@ def main():
                     tile_index_fc=s_index,
                 )
 
-    # # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    # # Phase 2: Publish vector tile packages
-    # # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-    # # Step 1: Authenticate a single time using the main thread to avoid
-    # # authentication issues that can arise from concurrent logins.
-    # if shared_auth and shared_prof:
-    #     print(f"\nDetected shared authentication. Authenticating shared "
-    #           f"profile: {shared_prof}")
-    #     shared_login = get_gis(profile=shared_prof, url=shared_url)
-    #     print(f"Shared authentication successful for profile: {shared_prof}")
-
-    # # Step 2: Share vector tile packages using the authenticated shared login
-    # if shared_login:    # type: ignore
-    #     with _timed("\nSharing vector tile packages"):
-    #         for item in yaml_config:
-    #             publish_vtpk(
-    #                 itemid = item["replace_id"],
-    #                 vtpk = Path(args.write_to, f"{item['vtpk_name']}.vtpk"),
-    #                 description = item["description"],
-    #                 gis = shared_login,
-    #                 )
-    #             print(f"\u2713 {item["replace_id"]!r} shared successfully.")
-
+    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    # Phase 2: Publish vector tile packages
+    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     
-    # with _timed("Step 2: Authenticate profiles"):
-    #     print("Authenticating profiles (main thread)...")
-    #     gis_map = {
-    #     "agol": get_gis(
-    #         profile="agol",
-    #         url=AGOL_URL,
-    #         verify_cert=True,
-    #     ),
-    #     "portal": get_gis(
-    #         profile="portal",
-    #         url=PORTAL_URL,
-    #         verify_cert=False,  # Internal portal uses a self-signed cert
-    #     ),
-    # }
-    # print("Authentication successful.\n")
+    if shared_configs and yaml_config:
+        with _timed("Shared vector tile package publishing"):
 
-    # ~~~~~~~~~~~~~~~~~~~~~~~~~~ Step 2: Publish ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~#
-    # Publish tasks run sequentially. The server can get overloaded if too
-    # many publish requests are made at once, causing some to fail.
-    # print("Publishing VTPKs...")
-    # start_time = time.time()
+            # 2.1: Authenticate a single time using the main thread to avoid
+                # authentication issues that can arise from concurrent logins.
+            shared_prof = cfg["vtpks"]["shared"].get("profile", None)
+            shared_url = cfg["vtpks"]["shared"].get("url", None)
 
-    # for cfg in AGOL_PUBLISH_CONFIGS:
-    #     _publish_task(cfg, DESC, gis_map)
+            print(f"\nDetected shared authentication. Authenticating shared "
+                        f"profile: {shared_prof} for publishing phase...")
+            pshared_login = get_gis(profile=shared_prof, url=shared_url)
+            if pshared_login:
+                print(f"\U0001f512 Shared authentication successful for "
+                        f"profile: {shared_prof} \U0001f512 \n")
 
-    # for cfg in PORTAL_PUBLISH_CONFIGS:
-    #     _publish_task(cfg, DESC, gis_map)
+            # 2.2: Share vector tile packages using the authenticated shared login
+            for item in yaml_config:
+                publish_vtpk(
+                    itemid = item["replace_id"],
+                    vtpk = Path(args.write_to, f"{item['vtpk_name']}.vtpk"),
+                    description = item["description"],
+                    gis = pshared_login, # type: ignore
+                    )
+                print(f"\u2713 {item["replace_id"]!r} shared successfully.")
 
-    # print(f"Time lapsed: {(time.time() - start_time) / 60:.2f} minutes.\n")
+    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    # Phase 3: Cleanup hosted files
+    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ 
 
-    # # ~~~~~~~~~~~~~~~~~~~~~~~~~~ Step 3: Cleanup ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~#
-    # # Cleanup is additive: items are only deleted if they match a pattern
-    # # derived from the publish configs (see _CLEANUP_TARGETS). Unrelated
-    # # items in the same AGOL/Portal account are left untouched.
-    # print(f"Cleaning up old remote files (up to {MAX_WORKERS} threads)...")
-    # start_time = time.time()
+    # NOTE: Cleanup is additive: items are only deleted if they match a pattern
+    # derived from yaml_config. Unrelated items in the same AGOL/Portal
+    # account are left untouched.
+    if shared_configs and yaml_config:
+        with _timed("Hosted file cleanup"):
 
-    # cleanup_tasks = [
-    #     (
-    #         prof,
-    #         layer_type,
-    #         gis_map[prof],
-    #         _CLEANUP_TARGETS.get(prof, {}).get(layer_type, []),
-    #         # Protect stable service IDs for service types;
-    #         # packages need no protection.
-    #         _STABLE_SERVICE_IDS[prof] if layer_type == "Vector Tile Layer" else frozenset(),
-    #     )
-    #     for prof, layer_type in CLEANUP_CONFIGS
-    # ]
+            # 2.1: Authenticate a single time using the main thread to avoid
+            # authentication issues that can arise from concurrent logins.
+            shared_prof = cfg["vtpks"]["shared"].get("profile", None)
+            shared_url = cfg["vtpks"]["shared"].get("url", None)
 
-    # run_with_thread_pool(
-    #     tasks=cleanup_tasks,
-    #     worker_fn=_cleanup_task,
-    #     label="Remote cleanup",
-    # )
+            print(f"\nDetected shared authentication. Authenticating shared "
+                        f"profile: {shared_prof} for cleanup phase...")
+            cshared_login = get_gis(profile=shared_prof, url=shared_url)
+            if cshared_login:
+                print(f"\U0001f512 Shared authentication successful for "
+                        f"profile: {shared_prof} \U0001f512 \n")
 
-    # print("Done cleaning up old files.")
-    # print(f"Time lapsed: {(time.time() - start_time) / 60:.2f} minutes.\n")
+            cleanup_targets = _build_cleanup_targets(yaml_config)
+            protected_ids = frozenset(
+                item["replace_id"] for item in yaml_config if item.get("replace_id"))
+
+            cleanup_tasks = [
+                (
+                    layer_type,
+                    cshared_login,
+                    cleanup_targets.get(layer_type, []),
+                    # Protect stable service IDs for service types;
+                    # packages need no protection.
+                    protected_ids if layer_type == "Vector Tile Layer" else frozenset(),
+                )
+                for layer_type in ("Vector Tile Package", "Vector Tile Layer")
+            ]
+
+            print(f"Cleaning up old remote files (up to {MAX_WORKERS} threads)...")
+            run_with_thread_pool(
+                tasks=cleanup_tasks,
+                worker_fn=_cleanup_task,
+                label="Remote cleanup",
+            )
 
 
 if __name__ == "__main__":
