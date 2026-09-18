@@ -3,32 +3,34 @@
 # Copy this file to scripts/config.yaml, then replace every REPLACE_ME value.
 # The locator script reads scripts/config.yaml by default.
 #
-# The locator workflow has two steps:
-#   1. source_data downloads or copies datasets into a staging geodatabase.
-#   2. builds creates individual locators and combines each build group into a
-#      composite locator.
+# The project supports two configuration sections:
+#   1. vtpks publishes vector tile packages from the ArcGIS Pro project.
+#   2. locators downloads or copies datasets into a staging geodatabase and
+#      builds individual locators, combining each build group into a composite
+#      locator.
 #
 # Important rules:
 # - YAML key casing matters in field_mapping values and destination fields.
-# - source_layer must exactly match a key under source_data.
-# - An alternate-name source must exactly match a key under source_data.
-# - Local sources should include the complete dataset path, including the
-#   feature class or table name. REST URLs should include a layer index, such
-#   as /0. Though, companion python scripts will infer it if not provide it explicitly.
 # - Use ~ for an omitted optional value. Empty strings will work too, but are
 #   not recommended for legibility purposes.
-# - For field mapping, the left-hand side is the destination field and 
-#   the right-hand side is the source field from the staged data. Not all 
-#   destination fields are required. See the documentation for a complete 
-#   list of required fields.
 
 # -----------------------------------------------------------------------------
 # Vector Tile Package (.vtpk) configurations
 # -----------------------------------------------------------------------------
-# This section is reserved for the vector tile package workflow. It is not
-# currently being used.
-
-# NOTE: this section is not yet implemented
+vtpks:
+  shared:
+    tileindex: <True or False>  # defaults to true for shared vtpk builds. Path built internally
+    profile: <profile name>  # MUST match a profile name in ArcGIS profiles file
+    sharing: <sharing level>  # acceptable values are ORG, EVERYONE, PRIVATE
+    url: <url>  # MUST correspond to the profile (e.g., agol). E.g.: https://arcgis.com for agol
+    project: <path to project file (.aprx)>  # UNC paths are copied to C drive internally
+    builds:
+      example_vtpk_name:
+        mapindex: <index value corresponding to the map in the project>
+        replace_id: <item ID to replace>
+        description: <description for shared item>
+      # Add additional VTPK builds here as needed
+  individual: ~  # NOTE: this functionality is not yet implemented
 
 # -----------------------------------------------------------------------------
 # Address locator configurations
