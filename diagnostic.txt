@@ -1,7 +1,0 @@
-Basemap_RapidSOS_Style_staging_2026_05_05_17_53
-  id:    6f5fd62e989d4533a50be0db5cc4a03c
-  url:   https://tiles.arcgis.com/tiles/FStub7HlCSCdqoXK/arcgis/rest/services/Basemap_RapidSOS_Style_staging_2026_05_05_17_53/VectorTileServer
-
-PROD: Basemap_RapidSOS_Style_staging_2026_05_05_17_53
-  id:    6f5fd62e989d4533a50be0db5cc4a03c
-  url:   https://tiles.arcgis.com/tiles/FStub7HlCSCdqoXK/arcgis/rest/services/Basemap_RapidSOS_Style_staging_2026_05_05_17_53/VectorTileServer
