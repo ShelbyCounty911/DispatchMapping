@@ -39,7 +39,7 @@ from arcgis.features import FeatureLayer
 
 # Roles for matching roles to field mapping
 VALID_ROLES = {"PointAddress", "StreetAddress", "POI", "DistanceMarker"}
-ALLOWED_FILE_TYPES = [".shp", ".gpkg"]
+SINGLE_SOURCE_TYPES = [".shp", ".gpkg"]
 
 # Auth and profile management
 AGOL_PROFILE = "agol"
@@ -47,7 +47,7 @@ PORTAL_PROFILE = "portal"
 AGOL_URL = "https://www.arcgis.com"
 ENTERPRISE_URL = "https://arcgis.shelbycounty911.org"
 
-# Default dirs & params
+# Default dirs & params - no need to change these
 TEMP_DIR = os.path.join(os.path.expanduser("~"), "AppData", "Local", "Temp")
 arcpy.env.overwriteOutput = True
 
@@ -70,21 +70,7 @@ def _timed(label: str):
 
 @contextmanager
 def _allow_unverified_partner_request():
-    """Silence InsecureRequestWarning for the duration of the block.
-
-    Cause is known and outside our control: this item is shared from another
-    AGOL org via collaboration, so its service lives on that org's instance
-    (services1.arcgis.com/<their org id>). The arcgis library keeps one
-    connection per server and builds a fresh one for a foreign server without
-    inheriting verify_cert from the GIS, so from_layer() issues unverified
-    requests per page. Confirmed with arcgis 2.4.3: verify_cert is True on
-    gis._con and on layer._con (which is the same object), yet the paging
-    requests still warn.
-
-    Scoped deliberately — do NOT move this to module level or use
-    urllib3.disable_warnings(), which would also hide unverified requests to
-    our own portal, where an SSL warning WOULD indicate a real problem.
-    """
+    """Context manager to temporarily allow unverified HTTPS requests for partner services."""
     with warnings.catch_warnings():
         warnings.filterwarnings(
             "ignore", category=urllib3.exceptions.InsecureRequestWarning
@@ -615,11 +601,11 @@ def fetch_source(
                       f"{dest.name!r}: {exc}")
         
         # ~~~~ 2.2: Single file types ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-        elif source.suffix in ALLOWED_FILE_TYPES:
+        elif source.suffix in SINGLE_SOURCE_TYPES:
             print(f"{source!r} has an accepted file type. BUT this feature "
                   "has not yet been implemented. Exciting early... ")
             sys.exit(1)
-            # PENDING BRANCH: remember that pandas by itself does not
+            # NOTE, PENDING BRANCH: remember that pandas by itself does not
             # handle file types dynamically. Consider using polars
 
         # ~~~~ 2.3 Warn about unsupported local file types ~~~~~~~~~~~~~~~~~~~~
@@ -754,8 +740,6 @@ def create_composite_loc(
     # Do not confuse these with the build-time field names CreateLocator takes
     # (POI.PLACE_NAME, PointAddress.HOUSE_NUMBER, and so on); a POI locator's 
     # place name feeds the composite's Address slot.
-
-    # Primary locators
     COMPOSITE_SEARCH_FIELDS = [
         ("Address",      "Address",      100),
         ("Address2",     "Address2",     100),
@@ -988,7 +972,12 @@ def publish_locator(
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
+
 def main() -> None:
+    # NOTE: This script derives all necessary paths, configurations, 
+    # and arguments for building locators from the provided YAML config file 
+    # and default workspace settings. The script itself is designed to be as 
+    # agnostic as possible.
 
     # Set up default paths
     def_workspace = Path(__file__).parent.resolve()
