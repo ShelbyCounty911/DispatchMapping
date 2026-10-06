@@ -195,7 +195,8 @@ vtpks:
 VTPK builds, map indices, and stable item IDs are configured under
 `vtpks.shared.builds`. The selected profile URL is read from
 `authentication.profiles`; legacy configs may keep `vtpks.shared.url` until
-migrated.
+migrated. UNC-hosted ArcGIS Pro projects are copied to the current user's temp
+directory before building; set `vtpks.shared.project_copy_dir` to override it.
 
 ### Logging Configuration
 
@@ -353,7 +354,7 @@ The script enforces a 30-second authentication timeout to prevent hanging in aut
 
 **Solutions**:
 - Script automatically retries with exponential backoff (15s, 30s, 60s, 120s...)
-- If all 10 retries fail (~2 minutes total), wait 60+ seconds and re-run
+- If all 5 retries fail (2:30 minutes total), wait 60+ seconds and re-run
 - Check the status of the configured ArcGIS organization and try again later
 
 ### Service Not Ready After Publishing
