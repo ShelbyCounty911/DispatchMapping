@@ -15,6 +15,15 @@
 #   not recommended for legibility purposes.
 
 # -----------------------------------------------------------------------------
+# ArcGIS authentication profiles
+# -----------------------------------------------------------------------------
+authentication:
+  profiles:
+    agol: https://www.arcgis.com
+    portal: REPLACE_ME_PORTAL_URL  # ArcGIS Enterprise Portal URL
+  portal_server_url: REPLACE_ME_SERVER_URL  # Federated ArcGIS Server URL for locator publishing
+
+# -----------------------------------------------------------------------------
 # Vector Tile Package (.vtpk) configurations
 # -----------------------------------------------------------------------------
 vtpks:
@@ -22,7 +31,6 @@ vtpks:
     tileindex: <True or False>  # defaults to true for shared vtpk builds. Path built internally
     profile: <profile name>  # MUST match a profile name in ArcGIS profiles file
     sharing: <sharing level>  # acceptable values are ORG, EVERYONE, PRIVATE
-    url: <url>  # MUST correspond to the profile (e.g., agol). E.g.: https://arcgis.com for agol
     project: <path to project file (.aprx)>  # UNC paths are copied to C drive internally
     builds:
       example_vtpk_name:
