@@ -296,21 +296,16 @@ def _validate_config(cfg):
                                                 f"\u2757 VTPK name is missing \u2757")
                             continue
                         
-                        # Validate that the VTPK build configuration contains the required fields: mapindex, replace_id, and description.
+                        # Validate that the VTPK build configuration contains the required fields: mapindex, and description.
                         if vtpk_name:
+                            # NOTE: replace_id is optional and not validated here
                             index = build_config.get("mapindex")
-                            replace_id = build_config.get("replace_id")
                             description = build_config.get("description")
                             if index is None:
                                 missing_list.append(f"\nshared\n  "
                                                     f"builds\n    "
                                                     f"'{vtpk_name}:'\n      "
                                                     f"mapindex: \u2757MISSING\u2757")
-                            if replace_id is None:
-                                missing_list.append(f"\nshared\n  "
-                                                    f"builds\n    "
-                                                    f"'{vtpk_name}:'\n      "
-                                                    f"replace_id: \u2757MISSING\u2757")
                             if description is None:
                                 print(f"\u26A0 Warning: Description is missing for "
                                     f"VTPK build '{vtpk_name}'. "
@@ -668,7 +663,7 @@ def replace_service_with_retry(
         service_id: str,
         itemid: str,
         name: str,
-        max_attempts: int = 10,
+        max_attempts: int = 5,
         base_wait: int = 15,
 ):
     """
@@ -686,7 +681,7 @@ def replace_service_with_retry(
         bool: True if replacement succeeded, False if all attempts failed.
     """
     wait = base_wait
-    for attempt in range(1, max_attempts + 1):
+    for attempt in range(1, max_attempts):
         try:
             replace_service_via_rest(
                 gis=gis,
@@ -697,7 +692,7 @@ def replace_service_with_retry(
             return True
         except Exception as exc:
             print(
-                f"replace_service attempt {attempt}/{max_attempts} failed for '{name}': {exc}"
+                f"Replace_service attempt {attempt}/{max_attempts} failed for '{name}': {exc}"
             )
             if attempt < max_attempts:
                 # print(f"  Waiting {wait}s before retry...")
@@ -706,6 +701,34 @@ def replace_service_with_retry(
 
     print(f"ERROR: replace_service failed for '{name}' after {max_attempts} attempts.")
     return False
+
+
+def _ensure_fresh_service_title_available(gis: GIS, title: str) -> None:
+    """Refuse a fresh publish if this organization already has that service title."""
+    org_id = getattr(gis.properties, "id", None)
+    if not org_id:
+        raise RuntimeError(
+            "Cannot verify whether this title is already used because the "
+            "authenticated ArcGIS organization ID is unavailable."
+        )
+
+    escaped_title = title.replace("\\", "\\\\").replace('"', '\\"')
+    matches = gis.content.search(
+        query=f'orgid:{org_id} AND title:"{escaped_title}"',
+        item_type="Vector Tile Layer",
+        max_items=100,
+    )
+    existing_item = next(
+        (item for item in matches if getattr(item, "title", None) == title),
+        None,
+    )
+    if existing_item is not None:
+        raise RuntimeError(
+            f"Refusing fresh publish for '{title}': this organization already "
+            f"has a hosted vector tile layer with that title "
+            f"({getattr(existing_item, 'id', 'unknown item ID')}). "
+            "Set replace_id for this build to update the existing service."
+        )
 
 
 def publish_vtpk(
@@ -728,6 +751,9 @@ def publish_vtpk(
     Returns:
         Item: The published service item if successful, None otherwise.
     """
+    if not itemid:
+        _ensure_fresh_service_title_available(gis=gis, title=vtpk.stem)
+
     date_time = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
     temporary_service_name = f"{vtpk.stem}_{date_time}"
     item_properties = {

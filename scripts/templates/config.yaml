@@ -28,11 +28,11 @@ vtpks:
     profile: "REPLACE_ME_PROFILE_NAME"    # MUST match a key in authentication.profiles or ArcGIS profiles
     sharing: "ORG"                        # Options: ORG, EVERYONE, PRIVATE
     project: "REPLACE_ME_PROJECT_PATH"    # Path to .aprx project file (UNC paths are copied locally internally)
-    project_copy_dir: ~                    # Optional local copy directory for UNC projects; defaults to the system temp folder
+    project_copy_dir: ~                   # Optional local copy directory for UNC projects; defaults to the system temp folder
     builds:
       example_vtpk_name:
         mapindex: REPLACE_ME_MAP_INDEX    # Index value of target map in APRX
-        replace_id: "REPLACE_ME_ITEM_ID"  # AGOL/Portal item ID to replace
+        replace_id: ~                     # Missing/null like this indicates a fresh publish. Add a replace ID to update an existing item
         description: "Shared vector tile package build"
       # Add additional VTPK builds here as needed
   individual: ~                           # Feature not yet implemented
@@ -140,7 +140,7 @@ locators:
     # Composite Group 2: Distance Marker Locators
     REPLACE_ME_COMPOSITE_NAME_2:
       REPLACE_ME_LOCATOR_3:
-        source_layer: "altnames1"
+        source_layer: "layer3"
         role: "DistanceMarker"
         field_mapping:
           FEATURE_ID: "REPLACE_ME_FEATURE_ID"
@@ -154,7 +154,7 @@ locators:
         version: ~
 
       REPLACE_ME_LOCATOR_4:
-        source_layer: "altnames2"
+        source_layer: "layer4"
         role: "DistanceMarker"
         field_mapping:
           FEATURE_ID: "REPLACE_ME_FEATURE_ID"
