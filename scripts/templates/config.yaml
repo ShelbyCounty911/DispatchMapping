@@ -1,198 +1,167 @@
-# Template configuration for the dispatch mapping project
+# =============================================================================
+# Template Configuration for Dispatch Mapping Project
+# =============================================================================
+# Instructions:
+# 1. Copy this file to scripts/config.yaml
+# 2. Replace all REPLACE_ME_* placeholders with your environment details.
 #
-# Copy this file to scripts/config.yaml, then replace every REPLACE_ME value.
-# The locator script reads scripts/config.yaml by default.
-#
-# The project supports two configuration sections:
-#   1. vtpks publishes vector tile packages from the ArcGIS Pro project.
-#   2. locators downloads or copies datasets into a staging geodatabase and
-#      builds individual locators, combining each build group into a composite
-#      locator.
-#
-# Important rules:
-# - YAML key casing matters in field_mapping values and destination fields.
-# - Use ~ for an omitted optional value. Empty strings will work too, but are
-#   not recommended for legibility purposes.
+# Rules:
+# - Key casing matters (especially under field_mapping and destination fields).
+# - Use ~ (null) for omitted optional values.
+# -----------------------------------------------------------------------------
 
 # -----------------------------------------------------------------------------
-# ArcGIS authentication profiles
+# ArcGIS Authentication & Service Profiles
 # -----------------------------------------------------------------------------
 authentication:
   profiles:
-    agol: https://www.arcgis.com
-    portal: REPLACE_ME_PORTAL_URL  # ArcGIS Enterprise Portal URL
-  portal_server_url: REPLACE_ME_SERVER_URL  # Federated ArcGIS Server URL for locator publishing
+    agol: "https://www.arcgis.com"
+    portal: "REPLACE_ME_PORTAL_URL"       # e.g., https://portal.domain.com/arcgis
+  portal_server_url: "REPLACE_ME_SERVER_URL" # Federated ArcGIS Server URL for locator publishing
 
 # -----------------------------------------------------------------------------
-# Vector Tile Package (.vtpk) configurations
+# Vector Tile Package (.vtpk) Configurations
 # -----------------------------------------------------------------------------
 vtpks:
   shared:
-    tileindex: <True or False>  # defaults to true for shared vtpk builds. Path built internally
-    profile: <profile name>  # MUST match a profile name in ArcGIS profiles file
-    sharing: <sharing level>  # acceptable values are ORG, EVERYONE, PRIVATE
-    project: <path to project file (.aprx)>  # UNC paths are copied to C drive internally
+    tileindex: true                       # Set to true or false (defaults to true for shared vtpk builds)
+    profile: "REPLACE_ME_PROFILE_NAME"    # MUST match a key in authentication.profiles or ArcGIS profiles
+    sharing: "ORG"                        # Options: ORG, EVERYONE, PRIVATE
+    project: "REPLACE_ME_PROJECT_PATH"    # Path to .aprx project file (UNC paths are copied locally internally)
     builds:
       example_vtpk_name:
-        mapindex: <index value corresponding to the map in the project>
-        replace_id: <item ID to replace>
-        description: <description for shared item>
+        mapindex: REPLACE_ME_MAP_INDEX    # Index value of target map in APRX
+        replace_id: "REPLACE_ME_ITEM_ID"  # AGOL/Portal item ID to replace
+        description: "Shared vector tile package build"
       # Add additional VTPK builds here as needed
-  individual: ~  # NOTE: this functionality is not yet implemented
+  individual: ~                           # Feature not yet implemented
 
 # -----------------------------------------------------------------------------
-# Address locator configurations
+# Address Locator Configurations
 # -----------------------------------------------------------------------------
 locators:
   # ---------------------------------------------------------------------------
-  # Staged source data
+  # Staged Source Data
   # ---------------------------------------------------------------------------
-  # The left-hand key is a local configuration name. Builds refer to this key
-  # through source_layer or alt_names.source. It does not have to match the
-  # source feature class name.
-  # Accepting both local paths and REST URLs for source data. Others will be 
-  # added in the future (e.g., itemids)
+  # Keys (layer1, layer2, etc.) are internal aliases referenced in locator builds.
+  # Accepts local file paths, GDB layers, or REST Service URLs.
   source_data:
     layer1:
-      from: REPLACE_ME_SOURCE_ADDRESS_POINTS
-      to: ./data/locatordata.gdb/address_points
-      where_clause: ~  # SQL WHERE clause
+      from: "REPLACE_ME_SOURCE_ADDRESS_POINTS"
+      to: "./data/locatordata.gdb/address_points"
+      where_clause: ~                     # Optional SQL WHERE clause (e.g., "STATUS = 'Active'")
 
     layer2:
-      from: REPLACE_ME_SOURCE_ROAD_CENTERLINES
-      to: ./data/locatordata.gdb/road_centerlines
-      where_clause: ~  # SQL WHERE clause
+      from: "REPLACE_ME_SOURCE_ROAD_CENTERLINES"
+      to: "./data/locatordata.gdb/road_centerlines"
+      where_clause: ~
 
-    # Add one source_data entry for every primary or alternate table used below.
-    # Alternate tables are staged in exactly the same way as primary sources.
     altnames1:
-      from: REPLACE_ME_SOURCE_ALTERNATE_NAMES_1
-      to: ./data/locatordata.gdb/alternate_names_table_1
-      where_clause: ~  # SQL WHERE clause
+      from: "REPLACE_ME_SOURCE_ALTERNATE_NAMES_1"
+      to: "./data/locatordata.gdb/alternate_names_table_1"
+      where_clause: ~
 
     altnames2:
-      from: REPLACE_ME_SOURCE_ALTERNATE_NAMES_2
-      to: ./data/locatordata.gdb/alternate_names_table_2
-      where_clause: ~  # SQL WHERE clause
+      from: "REPLACE_ME_SOURCE_ALTERNATE_NAMES_2"
+      to: "./data/locatordata.gdb/alternate_names_table_2"
+      where_clause: ~
 
-    # Example REST source:
+    # Example REST API Source:
     # places:
-    #   from: https://example.com/arcgis/rest/services/Places/FeatureServer/0
-    #   to: ./data/locatordata.gdb/places
+    #   from: "https://example.com/arcgis/rest/services/Places/FeatureServer/0"
+    #   to: "./data/locatordata.gdb/places"
     #   where_clause: "STATUS='Active'"
 
   # ---------------------------------------------------------------------------
-  # Locator builds
+  # Locator Builds
   # ---------------------------------------------------------------------------
-  # Each top-level key under builds becomes a composite locator. Each child is
-  # an individual locator that participates in that composite.
+  # Top-level keys define Composite Locators.
+  # Child keys define individual participant locators.
   builds:
-    # Example group 1: Point Address and Street Address Locators
+    # Composite Group 1: Point & Street Address Locators
     REPLACE_ME_COMPOSITE_NAME_1:
       REPLACE_ME_LOCATOR_1:
-        source_layer: layer1
-        role: PointAddress  # Used for this example, replace with the appropriate role for your locator.
-        field_mapping:  # Must be equivalent to role of the locator
-          FEATURE_ID: REPLACE_ME_FEATURE_ID
-          HOUSE_NUMBER: REPLACE_ME_HOUSE_NUMBER
-          STREET_PREFIX_DIR: REPLACE_ME_PREFIX_DIRECTION
-          STREET_PREFIX_TYPE: REPLACE_ME_PREFIX_TYPE
-          STREET_NAME: REPLACE_ME_STREET_NAME
-          STREET_SUFFIX_TYPE: REPLACE_ME_SUFFIX_TYPE
-          STREET_SUFFIX_DIR: REPLACE_ME_SUFFIX_DIRECTION
-          FULL_STREET_NAME: REPLACE_ME_FULL_STREET_NAME
-          SUB_ADDRESS_UNIT: REPLACE_ME_UNIT
-          SUB_ADDRESS_UNIT_TYPE: REPLACE_ME_UNIT_TYPE
-          SUB_ADDRESS_LEVEL: REPLACE_ME_FLOOR
-          SUB_ADDRESS_BUILDING_UNIT: REPLACE_ME_BUILDING
-          CITY: REPLACE_ME_CITY
-          SUBREGION: REPLACE_ME_COUNTY
-          REGION_ABBR: REPLACE_ME_STATE
-          POSTAL: REPLACE_ME_ZIP
-        alt_names: ~  # Skipped by default
-        precision: ~  # Defaults to GLOBAL_HIGH
-        version: ~  # Defaults to the latest version in the arcpy installation
+        source_layer: "layer1"
+        role: "PointAddress"              # Options: PointAddress, StreetAddress, DistanceMarker, POI
+        field_mapping:
+          FEATURE_ID: "REPLACE_ME_FEATURE_ID"
+          HOUSE_NUMBER: "REPLACE_ME_HOUSE_NUMBER"
+          STREET_PREFIX_DIR: "REPLACE_ME_PREFIX_DIRECTION"
+          STREET_PREFIX_TYPE: "REPLACE_ME_PREFIX_TYPE"
+          STREET_NAME: "REPLACE_ME_STREET_NAME"
+          STREET_SUFFIX_TYPE: "REPLACE_ME_SUFFIX_TYPE"
+          STREET_SUFFIX_DIR: "REPLACE_ME_SUFFIX_DIRECTION"
+          FULL_STREET_NAME: "REPLACE_ME_FULL_STREET_NAME"
+          SUB_ADDRESS_UNIT: "REPLACE_ME_UNIT"
+          SUB_ADDRESS_UNIT_TYPE: "REPLACE_ME_UNIT_TYPE"
+          SUB_ADDRESS_LEVEL: "REPLACE_ME_FLOOR"
+          SUB_ADDRESS_BUILDING_UNIT: "REPLACE_ME_BUILDING"
+          CITY: "REPLACE_ME_CITY"
+          SUBREGION: "REPLACE_ME_COUNTY"
+          REGION_ABBR: "REPLACE_ME_STATE"
+          POSTAL: "REPLACE_ME_ZIP"
+        alt_names: ~
+        precision: ~                     # Defaults to GLOBAL_HIGH
+        version: ~                       # Defaults to arcpy environment version
 
       REPLACE_ME_LOCATOR_2:
-        source_layer: layer2
-        role: StreetAddress  # # Used for this example, replace with the appropriate role for your locator.
+        source_layer: "layer2"
+        role: "StreetAddress"
         field_mapping:
-          FEATURE_ID: REPLACE_ME_FEATURE_ID
-          HOUSE_NUMBER_FROM_LEFT: REPLACE_ME_LEFT_FROM
-          HOUSE_NUMBER_TO_LEFT: REPLACE_ME_LEFT_TO
-          HOUSE_NUMBER_FROM_RIGHT: REPLACE_ME_RIGHT_FROM
-          HOUSE_NUMBER_TO_RIGHT: REPLACE_ME_RIGHT_TO
-          STREET_PREFIX_DIR: REPLACE_ME_PREFIX_DIRECTION
-          STREET_PREFIX_TYPE: REPLACE_ME_PREFIX_TYPE
-          STREET_NAME: REPLACE_ME_STREET_NAME
-          STREET_SUFFIX_TYPE: REPLACE_ME_SUFFIX_TYPE
-          STREET_SUFFIX_DIR: REPLACE_ME_SUFFIX_DIRECTION
-          CITY_LEFT: REPLACE_ME_LEFT_CITY
-          CITY_RIGHT: REPLACE_ME_RIGHT_CITY
-          SUBREGION_LEFT: REPLACE_ME_LEFT_COUNTY
-          SUBREGION_RIGHT: REPLACE_ME_RIGHT_COUNTY
-          REGION_ABBR_LEFT: REPLACE_ME_LEFT_STATE
-          REGION_ABBR_RIGHT: REPLACE_ME_RIGHT_STATE
-          POSTAL_LEFT: REPLACE_ME_LEFT_ZIP
-          POSTAL_RIGHT: REPLACE_ME_RIGHT_ZIP
-          STREET_NAME_JOIN_ID: REPLACE_ME_STREET_JOIN_ID
-        # Remove this block or use alt_names: ~ when no alternate names exist.
+          FEATURE_ID: "REPLACE_ME_FEATURE_ID"
+          HOUSE_NUMBER_FROM_LEFT: "REPLACE_ME_LEFT_FROM"
+          HOUSE_NUMBER_TO_LEFT: "REPLACE_ME_LEFT_TO"
+          HOUSE_NUMBER_FROM_RIGHT: "REPLACE_ME_RIGHT_FROM"
+          HOUSE_NUMBER_TO_RIGHT: "REPLACE_ME_RIGHT_TO"
+          STREET_PREFIX_DIR: "REPLACE_ME_PREFIX_DIRECTION"
+          STREET_PREFIX_TYPE: "REPLACE_ME_PREFIX_TYPE"
+          STREET_NAME: "REPLACE_ME_STREET_NAME"
+          STREET_SUFFIX_TYPE: "REPLACE_ME_SUFFIX_TYPE"
+          STREET_SUFFIX_DIR: "REPLACE_ME_SUFFIX_DIRECTION"
+          CITY_LEFT: "REPLACE_ME_LEFT_CITY"
+          CITY_RIGHT: "REPLACE_ME_RIGHT_CITY"
+          SUBREGION_LEFT: "REPLACE_ME_LEFT_COUNTY"
+          SUBREGION_RIGHT: "REPLACE_ME_RIGHT_COUNTY"
+          REGION_ABBR_LEFT: "REPLACE_ME_LEFT_STATE"
+          REGION_ABBR_RIGHT: "REPLACE_ME_RIGHT_STATE"
+          POSTAL_LEFT: "REPLACE_ME_LEFT_ZIP"
+          POSTAL_RIGHT: "REPLACE_ME_RIGHT_ZIP"
+          STREET_NAME_JOIN_ID: "REPLACE_ME_STREET_JOIN_ID"
         alt_names:
-          source: altnames1  # Must match the source key of the alternate names table.
-          type: AlternateStreetName  # Used for this example, replace with the appropriate type for your alternate names table.
-          field_mapping:  # Must be equivalent to type of the alternate names table.
-            STREET_NAME_JOIN_ID: REPLACE_ME_ALTERNATE_JOIN_ID
-            STREET_NAME: REPLACE_ME_ALTERNATE_STREET_NAME
+          source: "altnames1"            # Must match key under locators.source_data
+          type: "AlternateStreetName"    # Options: AlternateStreetName, AlternatePOIName
+          field_mapping:
+            STREET_NAME_JOIN_ID: "REPLACE_ME_ALTERNATE_JOIN_ID"
+            STREET_NAME: "REPLACE_ME_ALTERNATE_STREET_NAME"
         precision: ~
         version: ~
 
-      # Add more individual locators under this group when needed.
-      # supplemental_point_address:
-      #   source_layer: supplemental_address_points
-      #   role: PointAddress
-      #   field_mapping:
-      #     FEATURE_ID: REPLACE_ME_FEATURE_ID
-      #     HOUSE_NUMBER: REPLACE_ME_HOUSE_NUMBER
-      #     STREET_NAME: REPLACE_ME_STREET_NAME
-      #     CITY: REPLACE_ME_CITY
-      #     REGION_ABBR: REPLACE_ME_STATE
-      #     POSTAL: REPLACE_ME_ZIP
-      #   alt_names: ~
-      #   precision: ~
-      #   version: ~
-
-    # Example Group 2: Distance Marker Locators
+    # Composite Group 2: Distance Marker Locators
     REPLACE_ME_COMPOSITE_NAME_2:
       REPLACE_ME_LOCATOR_3:
-        source_layer: REPLACE_ME_SOURCE_ALTERNATE_NAMES_1
-        role: DistanceMarker  # Used for this example, replace with the appropriate role for your locator.
+        source_layer: "altnames1"
+        role: "DistanceMarker"
         field_mapping:
-          FEATURE_ID: REPLACE_ME_FEATURE_ID
-          DISTANCE: REPLACE_ME_DISTANCE
-          DISTANCE_UNIT: REPLACE_ME_DISTANCE_UNIT
-          STREET_NAME: REPLACE_ME_ROUTE_NAME
-          CITY: REPLACE_ME_AREA
-          STREET_NAME_JOIN_ID: REPLACE_ME_STREET_NAME_JOIN_ID
+          FEATURE_ID: "REPLACE_ME_FEATURE_ID"
+          DISTANCE: "REPLACE_ME_DISTANCE"
+          DISTANCE_UNIT: "REPLACE_ME_DISTANCE_UNIT"
+          STREET_NAME: "REPLACE_ME_ROUTE_NAME"
+          CITY: "REPLACE_ME_AREA"
+          STREET_NAME_JOIN_ID: "REPLACE_ME_STREET_NAME_JOIN_ID"
         alt_names: ~
         precision: ~
         version: ~
 
       REPLACE_ME_LOCATOR_4:
-        source_layer: REPLACE_ME_SOURCE_ALTERNATE_NAMES_2
-        role: DistanceMarker  # Used for this example, replace with the appropriate role for your locator.
+        source_layer: "altnames2"
+        role: "DistanceMarker"
         field_mapping:
-          FEATURE_ID: REPLACE_ME_FEATURE_ID
-          DISTANCE: REPLACE_ME_DISTANCE
-          DISTANCE_UNIT: REPLACE_ME_DISTANCE_UNIT
-          STREET_NAME: REPLACE_ME_ROUTE_NAME
-          CITY: REPLACE_ME_AREA
-          STREET_NAME_JOIN_ID: REPLACE_ME_STREET_NAME_JOIN_ID
+          FEATURE_ID: "REPLACE_ME_FEATURE_ID"
+          DISTANCE: "REPLACE_ME_DISTANCE"
+          DISTANCE_UNIT: "REPLACE_ME_DISTANCE_UNIT"
+          STREET_NAME: "REPLACE_ME_ROUTE_NAME"
+          CITY: "REPLACE_ME_AREA"
+          STREET_NAME_JOIN_ID: "REPLACE_ME_STREET_NAME_JOIN_ID"
         alt_names: ~
         precision: ~
         version: ~
-
-# Valid role values used by the current script:
-# PointAddress, StreetAddress, DistanceMarker, POI
-#
-# Valid alternate table types used by this project:
-# AlternateStreetName, AlternatePOIName
