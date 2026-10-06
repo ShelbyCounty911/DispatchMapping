@@ -269,8 +269,20 @@ def _validate_config(cfg):
                     missing_list.append("shared\n  tileindex")
                 if not "profile" in shared_config:
                     missing_list.append("shared\n  profile")
-                if not "url" in shared_config:
-                    missing_list.append("shared\n  url")
+                profile = shared_config.get("profile")
+                authentication = cfg.get("authentication", {}) or {}
+                profiles = authentication.get("profiles", {}) or {}
+                profile_config = profiles.get(profile)
+                profile_url = (
+                    profile_config.get("url")
+                    if isinstance(profile_config, dict)
+                    else profile_config
+                )
+                if not shared_config.get("url") and not profile_url:
+                    missing_list.append(
+                        "authentication\n  profiles\n    "
+                        f"{profile}\n      url (or legacy shared.url)"
+                    )
                 if not "project" in shared_config:
                     missing_list.append("shared\n  project")
                 if "builds" in shared_config:
@@ -326,14 +338,15 @@ def _cleanup_task(args):
     """Worker wrapper for hosted_file_cleanup, used by the thread pool.
 
     Args:
-        args (tuple): (layer_type, gis, targets, protected_ids)
+        args (tuple): (layer_type, gis, targets, protected_ids, dry_run)
     """
-    layer_type, gis, targets, protected_ids = args
+    layer_type, gis, targets, protected_ids, dry_run = args
     hosted_file_cleanup(
         layer_type=layer_type,
         gis=gis,
         targets=targets,
         protected_ids=protected_ids,
+        dry_run=dry_run,
     )
     return layer_type
 
@@ -862,7 +875,13 @@ def publish_vtpk(
         return None
 
 
-def hosted_file_cleanup(layer_type, gis, targets, protected_ids=frozenset()):
+def hosted_file_cleanup(
+    layer_type,
+    gis,
+    targets,
+    protected_ids=frozenset(),
+    dry_run=False,
+    ):
     """Delete hosted items matching configured cleanup patterns.
 
     Only items whose name or title matches one of the supplied target
@@ -882,6 +901,7 @@ def hosted_file_cleanup(layer_type, gis, targets, protected_ids=frozenset()):
         targets (list[dict]): Pattern list from _build_cleanup_targets() for
                               this layer_type. Empty list = no-op.
         protected_ids (set):  Item IDs to preserve regardless of pattern match.
+        dry_run (bool):       Report matching items without deleting them.
     """
     if not targets:
         print(f"No cleanup targets configured for '{layer_type}'. Skipping.")
@@ -910,6 +930,10 @@ def hosted_file_cleanup(layer_type, gis, targets, protected_ids=frozenset()):
         # Anything else (manual uploads, unrelated layers, future additions
         # not yet wired into the publish configs) is left alone by default.
         if not _item_matches_targets(item, targets):
+            continue
+
+        if dry_run:
+            print(f"Would delete: {item.title} ({item.type}; {item.id})")
             continue
 
         try:
@@ -969,7 +993,31 @@ def main():
                     help="Workspace project dir.")
     ap.add_argument("--write_to", default=def_workspace.parent / "vtpks",
                     help="Dir where vector tile packages are saved")
+    ap.add_argument(
+        "--publish",
+        action="store_true",
+        help="Upload VTPKs and replace or create hosted services.",
+    )
+    ap.add_argument(
+        "--cleanup",
+        action="store_true",
+        help="Permanently delete matching stale remote VTPK items.",
+    )
+    ap.add_argument(
+        "--plan-remote",
+        action="store_true",
+        help="Read-only: list remote cleanup candidates without building or changing items.",
+    )
     args = ap.parse_args()
+    if args.plan_remote and (args.publish or args.cleanup):
+        ap.error("--plan-remote cannot be combined with --publish or --cleanup.")
+
+    build_vtpks = not args.plan_remote and (args.publish or not args.cleanup)
+    if not (args.publish or args.cleanup or args.plan_remote):
+        print(
+            "Build-only mode: remote publishing and cleanup are disabled. "
+            "Use --publish and/or --cleanup to enable them."
+        )
 
     # ---- Load config --------------------------------------------------------
     config_path = Path(args.config).resolve()
@@ -998,7 +1046,14 @@ def main():
             # NOTE: tileindex is only used as a flag for shared vtpk builds
             profile = shared_configs.get("profile", "agol")
             sharing = shared_configs.get("sharing", "ORG")
-            url = shared_configs.get("url")
+            authentication = cfg.get("authentication", {}) or {}
+            profile_urls = authentication.get("profiles", {}) or {}
+            profile_config = profile_urls.get(profile)
+            url = (
+                profile_config.get("url")
+                if isinstance(profile_config, dict)
+                else profile_config
+            ) or shared_configs.get("url")
             project = shared_configs.get("project")
             builds = shared_configs.get("builds", {})
 
@@ -1031,7 +1086,7 @@ def main():
     # Phase 1: Build vector tile packages
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~  
        
-    if shared_configs and yaml_config:
+    if build_vtpks and shared_configs and yaml_config:
         with _timed("Shared VTPK processing. Shared config stream"):
 
              # 1.1: Copy network data if necessary (detected if network paths are used) 
@@ -1070,13 +1125,13 @@ def main():
     # Phase 2: Publish vector tile packages
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     
-    if shared_configs and yaml_config:
+    if args.publish and shared_configs and yaml_config:
         with _timed("Shared vector tile package publishing"):
 
             # 2.1: Authenticate a single time using the main thread to avoid
                 # authentication issues that can arise from concurrent logins.
             shared_prof = cfg["vtpks"]["shared"].get("profile", None)
-            shared_url = cfg["vtpks"]["shared"].get("url", None)
+            shared_url = yaml_config[0]["url"]
 
             print(f"\nDetected shared authentication. Authenticating shared "
                         f"profile: {shared_prof} for publishing phase...")
@@ -1102,13 +1157,13 @@ def main():
     # NOTE: Cleanup is additive: items are only deleted if they match a pattern
     # derived from yaml_config. Unrelated items in the same AGOL/Portal
     # account are left untouched.
-    if shared_configs and yaml_config:
+    if (args.cleanup or args.plan_remote) and shared_configs and yaml_config:
         with _timed("Hosted file cleanup"):
 
             # 2.1: Authenticate a single time using the main thread to avoid
             # authentication issues that can arise from concurrent logins.
             shared_prof = cfg["vtpks"]["shared"].get("profile", None)
-            shared_url = cfg["vtpks"]["shared"].get("url", None)
+            shared_url = yaml_config[0]["url"]
 
             print(f"\nDetected shared authentication. Authenticating shared "
                         f"profile: {shared_prof} for cleanup phase...")
@@ -1129,15 +1184,17 @@ def main():
                     # Protect stable service IDs for service types;
                     # packages need no protection.
                     protected_ids if layer_type == "Vector Tile Layer" else frozenset(),
+                    args.plan_remote,
                 )
                 for layer_type in ("Vector Tile Package", "Vector Tile Layer")
             ]
 
-            print(f"Cleaning up old remote files (up to {MAX_WORKERS} threads)...")
+            action = "Planning remote cleanup" if args.plan_remote else "Cleaning up old remote files"
+            print(f"{action} (up to {MAX_WORKERS} threads)...")
             run_with_thread_pool(
                 tasks=cleanup_tasks,
                 worker_fn=_cleanup_task,
-                label="Remote cleanup",
+                label="Remote cleanup plan" if args.plan_remote else "Remote cleanup",
             )
 
 
