@@ -44,8 +44,6 @@ SINGLE_SOURCE_TYPES = [".shp", ".gpkg"]
 # Auth and profile management
 AGOL_PROFILE = "agol"
 PORTAL_PROFILE = "portal"
-AGOL_URL = "https://www.arcgis.com"
-ENTERPRISE_URL = "https://arcgis.shelbycounty911.org"
 
 # Default dirs & params - no need to change these
 TEMP_DIR = os.path.join(os.path.expanduser("~"), "AppData", "Local", "Temp")
@@ -378,7 +376,7 @@ def _fetch_layer_paginated(
 
 
 # PENDING, NOTE: currently unused, but planned
-def _check_hosted_layer(profile: str, item_id: str):
+def _check_hosted_layer(profile: str, item_id: str, url: str):
     """Verify that a hosted feature layer exists and is accessible.
 
     Args:
@@ -388,7 +386,6 @@ def _check_hosted_layer(profile: str, item_id: str):
     Returns:
         The portal Item object if found and accessible, otherwise None.
     """
-    url = AGOL_URL if profile == AGOL_PROFILE else f"{ENTERPRISE_URL}/portal"
     gis = _get_gis(profile=profile, url=url, verify_cert=True)
 
     try:
@@ -825,7 +822,9 @@ def create_composite_loc(
 def publish_locator(
     locname: str,
     locdata: str,
-    profile: str = PORTAL_PROFILE,
+    profile: str,
+    portal_url: str,
+    server_url: str,
     desc: str | None = None,
     batchsize: int = 1000,
     max_result_size: int = 5,
@@ -854,11 +853,9 @@ def publish_locator(
     sddraft_path = os.path.join(TEMP_DIR, f"{locname}.sddraft")
     sd_path      = os.path.join(TEMP_DIR, f"{locname}.sd")
     
-    # NOTE: hardcoding portal profile for authentication because AGOL does not
-    # allow for publishing custom locators
     gis = _get_gis(
         profile=profile, 
-        url=f"{ENTERPRISE_URL}/portal", 
+        url=portal_url,
         verify_cert=True)
 
     try:
@@ -889,12 +886,12 @@ def publish_locator(
         arcpy.server.StageService(sddraft_path, sd_path)
 
         # Step 3 — authenticate arcpy against the portal (using profile)
-        arcpy.SignInToPortal(portal_url=f"{ENTERPRISE_URL}/portal")
+        arcpy.SignInToPortal(portal_url=portal_url)
 
         # Step 4 — upload the staged service definition
         arcpy.UploadServiceDefinition_server(
             in_sd_file=sd_path,
-            in_server=f"{ENTERPRISE_URL}/server",
+            in_server=server_url,
         )
         print(f"\u2713 Service definition uploaded successfully for {locname!r}.")
 
@@ -1003,6 +1000,23 @@ def main() -> None:
     with config_path.open() as f:
         cfg = yaml.safe_load(f) or {}
     cfg = _resolve_paths(cfg, config_path.parent)
+
+    authentication = cfg.get("authentication", {}) or {}
+    profiles = authentication.get("profiles", {}) or {}
+    portal_profile = authentication.get("portal_profile", PORTAL_PROFILE)
+    portal_url = profiles.get(portal_profile)
+    if isinstance(portal_url, dict):
+        portal_url = portal_url.get("url")
+    server_url = authentication.get("portal_server_url")
+    if (
+        not isinstance(portal_url, str)
+        or not isinstance(server_url, str)
+        or "REPLACE_ME" in portal_url + server_url
+    ):
+        raise RuntimeError(
+            f"Configure authentication.profiles.{portal_profile} and "
+            "authentication.portal_server_url before publishing locators."
+        )
 
     # --- Load values from yaml -----------------------------------------------
     # Fetch yaml config and fail loudly if the config is misconfigured
@@ -1181,6 +1195,9 @@ def main() -> None:
                 publish_locator(
                     locname=pgroup,
                     locdata=str(Path(args.write_to) / f"{pgroup}.loc"),
+                    profile=portal_profile,
+                    portal_url=portal_url,
+                    server_url=server_url,
                     desc=f"Composite locator containing: {loc_names}"
                 )
             except Exception as exc:
