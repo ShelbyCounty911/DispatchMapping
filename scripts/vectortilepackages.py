@@ -681,7 +681,7 @@ def replace_service_with_retry(
         bool: True if replacement succeeded, False if all attempts failed.
     """
     wait = base_wait
-    for attempt in range(1, max_attempts):
+    for attempt in range(1, max_attempts + 1):
         try:
             replace_service_via_rest(
                 gis=gis,
