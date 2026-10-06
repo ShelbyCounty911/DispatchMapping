@@ -38,6 +38,8 @@ This project orchestrates the complete lifecycle of geospatial data products req
 
 ### Installation
 
+*Note: using powershell for all CLI examples.*
+
 1. **Clone the repository**:
    ```powershell
    git clone https://github.com/ShelbyCounty911/DispatchMapping.git
@@ -58,7 +60,7 @@ This project orchestrates the complete lifecycle of geospatial data products req
 
 4. **Configure authentication profiles**:
    - Run `scripts\setup.py --config scripts\config.yaml` with the ArcGIS Pro interpreter to create or validate the configured profiles; see the CLI examples below.
-   - Credentials are stored in ArcGIS's local profile store, not in this repository's config file.
+   - Credentials are stored in ArcGIS's local profile store that is specific to each user, not in this repository's config file. The ArcGIS profile store is encrypted.
 
 5. **Prepare ArcGIS Pro project**:
    - Supply your own `.aprx` file and set `vtpks.shared.project` in your local config.
