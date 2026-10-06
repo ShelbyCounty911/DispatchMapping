@@ -223,7 +223,8 @@ interpreter path once:
 $python = "C:\Program Files\ArcGIS\Pro\bin\Python\envs\arcgispro-py3\python.exe"
 ```
 
-Create or validate authentication profiles:
+Create or validate authentication profiles:  
+*Note: this only needs to run once if credentials remain the same*
 
 ```powershell
 & $python scripts\setup.py --config scripts\config.yaml
