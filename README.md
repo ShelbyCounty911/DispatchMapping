@@ -2,14 +2,17 @@
 
 Automated pipeline for building, publishing, and maintaining vector tile packages and address locators for Shelby County 911 dispatch mapping applications.
 
-![Internal use](https://img.shields.io/badge/Note-Internal%20use-red)
+This repository contains automation code only. It does not include the ArcGIS Pro
+project, operational datasets, credentials, or access to an ArcGIS organization.
+Public availability of the code does not make dispatch data or production
+services public.
 
 ---
 
 This project orchestrates the complete lifecycle of geospatial data products required by dispatch operations, including:
 - **Vector Tile Packages (VTPKs)**: Web-optimized basemaps with critical 9-1-1 infrastructure data
 - **Address Locators**: Geocoding services for address lookup and routing
-- **Hosted Services**: Publishing and maintaining tile layers on ArcGIS Online and internal Portal
+- **Hosted Services**: Publishing and maintaining tile layers on an organization you configure
 
 ## Table of Contents
 
@@ -20,17 +23,18 @@ This project orchestrates the complete lifecycle of geospatial data products req
 - [Usage](#usage)
 - [Key Concepts](#key-concepts)
 - [Troubleshooting](#troubleshooting)
-- [Core Functions](#core-functions)
+- [Public Use and Data](#public-use-and-data)
+- [License](#license)
 - [Contributing](#contributing)
 
 ## Quick Start
 
 ### Prerequisites
 
-- **ArcGIS Pro** 2.8+ (provides Python, arcpy, the ArcGIS Python API, and the other libraries used by these scripts)
-- Saved ArcGIS authentication profiles for AGOL and Portal
-- Access to ArcGIS Enterprise (Portal) AND ArcGIS Online with publishing privileges
-- Source data layers: Address Points, Road Centerlines, and other required basemap layers
+- **ArcGIS Pro 3.3 or later**. Pro 3.3 includes Python 3.11.8; the scripts use Python 3.10+ syntax. See [Esri's Pro 3.3 release notes](https://pro.arcgis.com/en/pro-app/3.3/get-started/whats-new-in-arcgis-pro.htm).
+- A valid ArcGIS Pro license and the ArcGIS Python environment authorized for stand-alone use. See [Esri's licensing requirements for Python outside Pro](https://pro.arcgis.com/en/pro-app/3.3/arcpy/get-started/installing-python-for-arcgis-pro.htm).
+- An ArcGIS Online or ArcGIS Enterprise organization and permissions for the operations you intend to run. Locator publishing requires an Enterprise Portal and federated Server.
+- Your own ArcGIS Pro project, source data, and permission to access and publish them.
 
 ### Installation
 
@@ -42,50 +46,25 @@ This project orchestrates the complete lifecycle of geospatial data products req
 
 2. **Use the ArcGIS Pro Python environment**:
    - Run the workflows with the Python environment included with ArcGIS Pro. No separate Python or package installation is required.
-   - The batch wrappers use `C:\Program Files\ArcGIS\Pro\bin\Python\envs\arcgispro-py3\python.exe` by default.
+   - The CLI examples use the default ArcGIS Pro Python installation path; adjust `$python` if Pro is installed elsewhere.
 
-3. **Configure authentication profiles**:
-   - Run `python scripts\setup.py` to create or refresh saved profiles for AGOL and Portal
-   - Credentials are stored securely in the ArcGIS configuration directory
-   - Verify access to both ArcGIS Online and ArcGIS Enterprise (Portal)
-
-4. **Prepare ArcGIS Pro project**:
-   - Open `Dispatch Map.aprx` in ArcGIS Pro (or equivalent project)
-   - Verify maps are properly configured with required layers:
-     - Map Index 0: Map 1
-     - Map Index 1: Map 2
-     - ... and so on...
-   - Ensure all source layers are accessible (Address Points, Road Centerlines, etc.)
-   - Save the project
-
-5. **Create the local locator configuration**:
+3. **Create the local configuration**:
    ```powershell
    Copy-Item scripts\templates\config.yaml scripts\config.yaml
    ```
-   - Replace every `REPLACE_ME_*` value in `scripts\config.yaml`.
-   - The locator script resolves relative source and destination paths relative to the configuration file.
-   - The VTPK section in the template is reserved and is not currently used.
+   - Set the ArcGIS Online and Portal URLs under `authentication.profiles`.
+   - Set `authentication.portal_server_url` to the matching federated server endpoint.
+   - Replace every `REPLACE_ME_*` value, customize the example entries, and configure your source data, locator builds, and VTPK builds.
 
-6. **Configure the VTPK workflow**: 
+4. **Configure authentication profiles**:
+   - Run `scripts\setup.py --config scripts\config.yaml` with the ArcGIS Pro interpreter to create or validate the configured profiles; see the CLI examples below.
+   - Credentials are stored in ArcGIS's local profile store, not in this repository's config file.
 
-   >Note: this section is actively being ported to the same process that's used for the locators section. The configuration below will become obsolete when this process is complete.
-   
-   - Open `scripts\vectortilepackages.py` and update the constants and publish configuration for the deployment:
-	 - `ROOT_DIR`: Automation root directory (e.g., `C:\Automation\DispatchMapping`)
-	 - `PROJ_PATH`: Path to the ArcGIS Pro project directory (the current default is a network path)
-	 - `AGOL_URL` and `PORTAL_URL`: Service endpoints
-	 - `AGOL_PUBLISH_CONFIGS` and `PORTAL_PUBLISH_CONFIGS`: map indexes, package names, profiles, and stable ItemIDs
-	 - `MAX_WORKERS`: Thread pool size for cleanup tasks (default: 8)
-	 - `AUTH_TIMEOUT`: Authentication timeout in seconds (default: 30)
+5. **Prepare ArcGIS Pro project**:
+   - Supply your own `.aprx` file and set `vtpks.shared.project` in your local config.
+   - Make sure the configured map indices and layers match your project, and that all referenced data is accessible.
 
-7. **Run the pipeline**:
-   
-   >Note: showing these as running in parallel here, but they can be ran individually as well
-
-   ```powershell 
-   Start-Process C:\Program Files\ArcGIS\Pro\bin\Python\envs\arcgispro-py3\python.exe scripts\locators.py
-   Start-Process C:\Program Files\ArcGIS\Pro\bin\Python\envs\arcgispro-py3\python.exe scripts\vectortilepackages.py
-   ```
+6. **Run the workflows**: Use the commands in [Usage](#usage). The VTPK CLI builds locally by default; publishing and remote cleanup require explicit flags.
 
 ## Project Structure
 
@@ -96,15 +75,15 @@ DispatchMapping/
 │   ├── locators.py                    # YAML-driven address locator workflow
 │   ├── vectortilepackages.py          # Main VTPK rebuild pipeline
 │   ├── setup.py                       # Authentication and connection setup
-│   ├── *.bat                          # Windows workflow wrappers
-│   └── templates/config.yaml          # Safe-to-copy locator configuration template
-├── scripts/config.yaml               # Local, ignored locator configuration
+│   └── templates/config.yaml          # Safe-to-copy configuration template
+├── scripts/config.yaml               # Local, ignored deployment configuration
 ├── locators/                          # Locator artifacts and staging data
 ├── logs/                              # Runtime logs
 └── locators/data/locatordata.gdb/    # Locator staging data (created at runtime)
 ```
 
-The ArcGIS Pro project is not stored in this repository. The VTPK workflow currently expects `Dispatch Map.aprx` under the path configured by `PROJ_PATH`. Without `--write_to`, the locator script writes to the repository-level `Locators` directory; Windows treats that name as the same directory as `locators`. Again, this entire legacy setup is in the process of being changed.
+The ArcGIS Pro project and data are not distributed with this repository. Set
+your project's path in `vtpks.shared.project` in your ignored local config.
 
 ## What This Project Does
 
@@ -114,21 +93,22 @@ Automatically creates, publishes, and manages vector tile packages for web-based
 
 #### Workflow
 
+The default command builds VTPKs locally only. Use `--publish` to upload packages
+and create or replace hosted services. Use `--cleanup` to permanently delete
+matching stale remote items. Use `--plan-remote` to list cleanup candidates
+without building, publishing, or deleting.
+
 ```
 Step 1: Build (Sequential, arcpy not thread-safe)
   ├─ Create vector tile index from map layers
   ├─ Build indexed VTPK files for each configured map
-  └─ Clean up old local VTPK files
 
-Step 2: Publish (Sequential, to avoid server overload)
-  ├─ Upload VTPK to ArcGIS Online (AGOL)
-  ├─ Publish as hosted vector tile layer
-  ├─ Replace existing production service (preserving ItemID)
-  ├─ Upload VTPK to Portal
-  ├─ Publish as hosted vector tile layer
-  └─ Replace existing portal service
+Step 2: Publish (only with --publish; sequential to avoid server overload)
+   ├─ Upload each VTPK to the configured ArcGIS organization
+   ├─ Publish as a hosted vector tile layer
+   └─ Replace the configured service or create a new one
 
-Step 3: Remote Cleanup (Parallel, network-bound)
+Step 3: Remote Cleanup (only with --cleanup; parallel, network-bound)
   ├─ Walk each (profile, layer_type) combination concurrently
   ├─ Delete staging and temporary items matching patterns
   └─ Preserve stable production ItemIDs (apps depend on them)
@@ -136,36 +116,41 @@ Step 3: Remote Cleanup (Parallel, network-bound)
 
 #### Key Features
 
-- **Stable ItemIDs**: Preserves production service IDs so webmaps continue working across rebuilds
-- **URL Stability**: Service URLs don't change on each rebuild (critical for embedded webmap styleUrls)
-- **Automatic Retries**: Handles transient AGOL server errors with exponential backoff (15s, 30s, 60s, 120s...)
-- **Smart Cleanup**: Additive deletion model — only packages matching configured patterns are removed; unrelated items always protected
+- **Stable ItemIDs**: Replaces the configured service when `replace_id` is set
+- **Automatic Retries**: Retries transient service-replacement failures
+- **Scoped Cleanup**: Targets are derived from configured build names, limited to the authenticated user's items, and stable IDs are protected
 - **Thread-Safe**: Properly handles arcpy limitations and credential system constraints
 - **Concurrent Operations**: Uses ThreadPoolExecutor for parallel network-bound cleanup
 
 #### Configuration
 
-Edit `AGOL_PUBLISH_CONFIGS` and `PORTAL_PUBLISH_CONFIGS` dictionaries:
+Configure each package under `vtpks.shared.builds` in `scripts/config.yaml`:
 
-```python
-{
-	"vtpkname": "WithImagery",              # Package/file name (no .vtpk extension)
-	"map_index": 1,                         # Index of map in Dispatch Map.aprx
-	"itemid": "7980f41ad89442129a2f...",   # Existing AGOL/Portal ItemID to replace
-	"prof": "agol",                         # Profile: "agol" or "portal"
-}
+```yaml
+vtpks:
+   shared:
+      profile: agol
+      project: C:/path/to/DispatchMap.aprx
+      builds:
+         Example_Basemap:
+            mapindex: 1
+            replace_id: REPLACE_ME_EXISTING_ITEM_ID
+            description: Example basemap
 ```
+
+The profile URL comes from `authentication.profiles`.
 
 #### Cleanup Rules
 
-Cleanup patterns are automatically derived from publish configs:
+Cleanup patterns are derived from configured build names and only search items
+owned by the signed-in user:
 
-- **Vector Tile Package items**: Match on filename exactly (e.g., `WithImagery.vtpk`)
-- **Vector Tile Layer items**: Match on title prefix (e.g., `Basemap_WithImagery_`)
+- **Vector Tile Package items**: Match the configured filename exactly (for example, `WithImagery.vtpk`)
+- **Vector Tile Layer items**: Match titles beginning with that filename (for example, `WithImagery.vtpk_`)
 
 Examples:
-- Staging titles like `Basemap_WithImagery_20240115143022` match the title prefix pattern and are deleted
-- Production titles like `Basemap_WithImagery` don't match (no trailing underscore) and are protected
+- Staging items with a configured VTPK filename prefix are cleanup candidates
+- Item IDs listed as `replace_id` are protected
 - Items not matching any pattern are never touched, even in the same folder
 
 ### 2. Address Locator Management (`scripts/locators.py`)
@@ -175,7 +160,7 @@ Maintains geocoding services used by dispatch for address lookup and verificatio
 - **Stages source data** from local datasets or ArcGIS REST feature layers
 - **Rebuilds locators** from staged geodatabases (address points, road centerlines, POIs, and distance markers)
 - **Builds composite locators** from the individual locator definitions
-- **Publishes services** to both ArcGIS Online and Portal
+- **Publishes locator services** to the configured ArcGIS Enterprise Portal
 - **Manages sharing** and permissions for dispatch users
 - **Cleans up** old versions to reduce clutter
 
@@ -192,21 +177,25 @@ Establishes and maintains secure connections to ArcGIS services:
 
 ### Critical Parameters
 
-Edit these in `scripts\vectortilepackages.py`:
+Set deployment-specific values in `scripts\config.yaml`:
 
-```python
-# Directory paths
-ROOT_DIR = "C:\\Automation\\DispatchMapping"    # Automation root
-PROJ_PATH = r"\\sc911-gis01\gis\DispatchMapping" # ArcGIS Pro project directory
+```yaml
+authentication:
+   profiles:
+      agol: https://www.arcgis.com
+      portal: https://portal.example.com/portal
+   portal_server_url: https://server.example.com/server
 
-# Service URLs
-AGOL_URL = "https://www.arcgis.com"
-PORTAL_URL = "https://arcgis.shelbycounty911.org/portal"
-
-# Performance tuning
-MAX_WORKERS = 8                    # Concurrent cleanup threads
-AUTH_TIMEOUT = 30                  # Seconds before auth timeout
+vtpks:
+   shared:
+      profile: agol
+      project: C:/path/to/DispatchMap.aprx
 ```
+
+VTPK builds, map indices, and stable item IDs are configured under
+`vtpks.shared.builds`. The selected profile URL is read from
+`authentication.profiles`; legacy configs may keep `vtpks.shared.url` until
+migrated.
 
 ### Logging Configuration
 
@@ -219,60 +208,66 @@ logging.basicConfig(
 )
 ```
 
-The VTPK script reads these values from its Python constants; it does not currently
-support environment-variable overrides.
+Logging level and the remote-cleanup worker limit remain script settings; service
+endpoints and project paths belong in the YAML config.
 
 ## Usage
 
-### Run Complete Pipeline
+Run commands from the repository root in PowerShell. Set the ArcGIS Pro
+interpreter path once:
 
 ```powershell
-python scripts\vectortilepackages.py
+$python = "C:\Program Files\ArcGIS\Pro\bin\Python\envs\arcgispro-py3\python.exe"
 ```
 
-The VTPK workflow builds packages sequentially, publishes them, and then cleans up
-staging items. The combined batch wrapper runs the locator and VTPK workflows in
-parallel, so those two workflows may overlap.
-
-### Run Individual Components
+Create or validate authentication profiles:
 
 ```powershell
-# Vector tile packages only
-C:\Program Files\ArcGIS\Pro\bin\Python\envs\arcgispro-py3\python.exe scripts\vectortilepackages.py
-
-# Address locators only
-C:\Program Files\ArcGIS\Pro\bin\Python\envs\arcgispro-py3\python.exe scripts\locators.py
-
-# Address locators with explicit configuration and output directory
-C:\Program Files\ArcGIS\Pro\bin\Python\envs\arcgispro-py3\python.exe scripts\locators.py --config scripts\config.yaml --write_to locators
-
-# Setup and authentication
-C:\Program Files\ArcGIS\Pro\bin\Python\envs\arcgispro-py3\python.exe scripts\setup.py
+& $python scripts\setup.py --config scripts\config.yaml
 ```
 
-### Batch Wrappers
-
-For Windows scheduled tasks or quick execution, the wrappers are in `scripts\`:
+Run the locator workflow:
 
 ```powershell
-# Complete pipeline (locators + VTPKs)
-.\scripts\locators_and_vtpk.bat
-
-# Vector tile packages only
-.\scripts\vectortilepackages_only.bat
-
-# Address locators only
-.\scripts\locators_only.bat
-
-# Setup/authentication
-.\scripts\setup.bat
+& $python scripts\locators.py --config scripts\config.yaml --write_to locators
 ```
 
-The batch files currently contain hardcoded paths from the pre-reorganization
-layout (`C:\Automation\DispatchMapping\DispatchMapping\...`). Update those
-variables before using them on the current repository layout, or invoke the
-Python scripts directly as shown above. `locators_and_vtpk.bat` starts both
-workflows concurrently and waits for both exit-code files.
+Build VTPKs locally without publishing or remote cleanup:
+
+```powershell
+& $python scripts\vectortilepackages.py --config scripts\config.yaml
+```
+
+Run the full VTPK workflow. These flags explicitly enable service publishing and
+replacement, plus permanent cleanup of matching stale remote items:
+
+```powershell
+& $python scripts\vectortilepackages.py --config scripts\config.yaml --publish --cleanup
+```
+
+Preview remote cleanup candidates without building or changing items:
+
+```powershell
+& $python scripts\vectortilepackages.py --config scripts\config.yaml --plan-remote
+```
+
+Run locators and the full VTPK workflow concurrently, then check both exit codes:
+
+```powershell
+$repo = (Get-Location).Path
+$locator = Start-Process -FilePath $python `
+   -ArgumentList "scripts\locators.py --config scripts\config.yaml --write_to locators" `
+   -WorkingDirectory $repo -PassThru
+$vtpk = Start-Process -FilePath $python `
+   -ArgumentList "scripts\vectortilepackages.py --config scripts\config.yaml --publish --cleanup" `
+   -WorkingDirectory $repo -PassThru
+
+$locator.WaitForExit()
+$vtpk.WaitForExit()
+if ($locator.ExitCode -ne 0 -or $vtpk.ExitCode -ne 0) {
+   throw "One or both workflows failed (locators=$($locator.ExitCode), VTPK=$($vtpk.ExitCode))."
+}
+```
 
 ### Scheduled Execution (Windows Task Scheduler)
 
@@ -282,10 +277,13 @@ Create an automated daily rebuild:
 # Create trigger for 2:00 AM daily
 $trigger = New-ScheduledTaskTrigger -Daily -At "02:00"
 
-# Create action to run Python script
+# Create action to run the full VTPK workflow
+$python = "C:\Program Files\ArcGIS\Pro\bin\Python\envs\arcgispro-py3\python.exe"
+$repo = (Resolve-Path .).Path
 $action = New-ScheduledTaskAction `
-	-Execute "python.exe" `
-   -Argument "C:\Automation\DispatchMapping\scripts\vectortilepackages.py"
+	-Execute $python `
+   -Argument "scripts\vectortilepackages.py --config scripts\config.yaml --publish --cleanup" `
+   -WorkingDirectory $repo
 
 # Register scheduled task
 $task = Register-ScheduledTask `
@@ -342,10 +340,10 @@ The script enforces a 30-second authentication timeout to prevent hanging in aut
 - Configuration directory not writable
 
 **Solutions**:
-1. Re-run setup: `python scripts\setup.py`
+1. Re-run setup with the ArcGIS Pro interpreter: `& $python scripts\setup.py --config scripts\config.yaml`
 2. Verify credentials haven't expired in AGOL/Portal
 3. Check network connectivity
-4. Ensure ArcGIS configuration directory (`%APPDATA%\ESRI\ArcGISRuntimeSDK`) is writable
+4. Ensure the ArcGIS profile file (`%USERPROFILE%\.arcgisprofile`) is accessible to your Windows account
 
 ### replaceService Returns Error Code 0
 
@@ -356,18 +354,17 @@ The script enforces a 30-second authentication timeout to prevent hanging in aut
 **Solutions**:
 - Script automatically retries with exponential backoff (15s, 30s, 60s, 120s...)
 - If all 10 retries fail (~2 minutes total), wait 60+ seconds and re-run
-- Verify AGOL status: https://www.arcgis.com/home/signin.html
-- Check Portal status if using Portal services
+- Check the status of the configured ArcGIS organization and try again later
 
 ### Service Not Ready After Publishing
 
-**Warning**: `Service 'WithImagery' may not be fully initialized after 180 seconds. Proceeding anyway.`
+**Warning**: A newly published service may not be fully initialized when first checked.
 
-**Cause**: AGOL is still indexing/processing the published service
+**Cause**: ArcGIS Online or Enterprise is still indexing or processing the published service
 
 **Solutions**:
-1. Wait a few minutes then verify service appears in AGOL at expected URL
-2. If replacement fails, temporary service remains in AGOL/Portal
+1. Wait a few minutes, then verify the service in the configured organization
+2. If replacement fails, a temporary service item may remain in that organization
 3. Delete the orphaned temporary item manually and re-run
 4. Increase `max_wait_attempts` in `publish_vtpk()` function if timeouts continue
 
@@ -376,18 +373,15 @@ The script enforces a 30-second authentication timeout to prevent hanging in aut
 **Error**: `Expected VTPK file not found under the configured project path`
 
 **Causes**:
-- `PROJ_PATH` points to wrong directory
-- `VectorTilePackages` folder doesn't exist
+- `vtpks.shared.project` points to the wrong project file
 - Map not found at specified index in ArcGIS Pro project
 - Map contains invalid or missing layers
 
 **Solutions**:
-1. Verify `PROJ_PATH` in `scripts\vectortilepackages.py` matches the actual project location
-2. Ensure `VectorTilePackages` folder exists (script creates if missing)
-3. Open `Dispatch Map.aprx` and verify maps exist at configured indices:
-   - Index 0, 1, 2 should have maps with vector tile layers
-4. Verify all source layers (address points, road centerlines, etc.) are present and valid
-5. Test the script manually with the configured ArcGIS Pro Python environment: `python scripts\vectortilepackages.py`
+1. Verify `vtpks.shared.project` in `scripts\config.yaml` matches the actual project file
+2. Verify each configured `mapindex` exists in your project and the map's layers are valid.
+3. Verify all source layers are accessible.
+4. Test with a local build using `& $python scripts\vectortilepackages.py --config scripts\config.yaml`; only add `--publish` or `--cleanup` when you intend live changes.
 
 ### Permission Denied on Cleanup
 
@@ -422,108 +416,25 @@ The script enforces a 30-second authentication timeout to prevent hanging in aut
 - Items owned by different user
 
 **Solutions**:
-1. Verify item title matches expected pattern (e.g., `Basemap_WithImagery_` prefix)
-2. Check item isn't in `_STABLE_SERVICE_IDS` list
+1. Verify the item name/title matches the cleanup pattern derived from its configured build name
+2. Check whether the item ID is protected by a configured `replace_id`
 3. Ensure logged-in user owns the items
-4. Delete items manually via AGOL/Portal interface if needed
+4. Use `--plan-remote` to inspect candidates; remove an item manually only if authorized
 
-## Core Functions
+## Operational Notes
 
-### Vector Tile Packages
+- Run a local VTPK build first to verify the project, map indices, and data sources.
+- `--publish` can create or replace hosted services using `replace_id` values from the config.
+- `--cleanup` performs permanent remote deletion; use `--plan-remote` to review matches first.
+- Runtime depends on data volume, network throughput, and ArcGIS service availability; no fixed duration is guaranteed.
+- Locator services publish to the configured Enterprise Portal. VTPKs publish to the organization selected by `vtpks.shared.profile`.
 
-**`create_vtpk(proj_path, proj_name, map_index, vtpkname)`**
-- Creates indexed vector tile package from ArcGIS Pro map
-- Returns: Path to created VTPK file or None on error
-- Must be called sequentially (arcpy not thread-safe)
+## Credentials and Safety
 
-**`publish_vtpk(itemid, name, description, gis)`**
-- Uploads VTPK to AGOL/Portal and publishes hosted tile layer
-- If itemid provided, replaces existing service content (preserving ItemID)
-- Thread-safe with pre-authenticated GIS object
-- Handles service readiness checks and replace retries
-
-**`replace_service_via_rest(gis, to_replace_id, replacement_id)`**
-- Calls AGOL `/replaceService` REST endpoint directly
-- Passes `replacedServiceName=""` to prevent service archiving
-- Returns: Parsed JSON response
-- Raises RuntimeError on HTTP or logical errors
-
-**`replace_service_with_retry(gis, service_id, itemid, name, max_attempts=10, base_wait=15)`**
-- Retries service replacement with exponential backoff
-- Handles transient Error Code 0 failures
-- Returns: True on success, False if all attempts fail
-- Wait times: 15s, 30s, 60s, 120s, 240s...
-
-**`hosted_file_cleanup(layer_type, gis, targets, protected_ids)`**
-- Deletes hosted items matching configured cleanup patterns
-- Additive model: only items matching patterns are deleted
-- Protected ItemIDs always preserved regardless of pattern match
-- Rescans AGOL/Portal before deletion to catch recent changes
-
-**`cleanup_local_files(dirpath, filetype, pattern, del_index)`**
-- Cleans up old local VTPK files in directory
-- Keeps most recent `del_index` files, deletes rest
-- del_index=1 keeps the 1 most recent file
-
-### Address Locators
-
-**`rebuild_locator(locator_name, source_gdb, locator_gdb)`**
-- Rebuilds address locator from source geodatabase
-- Optimizes for address search performance
-- Returns: Path to rebuilt locator file
-
-**`publish_locator(locator_item_id, locator_name, gis)`**
-- Publishes locator service to AGOL/Portal
-- Updates sharing and metadata
-- Returns: Published service item
-
-### Setup & Authentication
-
-**`get_gis(profile, url, verify_cert=True)`**
-- Authenticates to AGOL or Portal with timeout protection
-- Returns: Authenticated GIS object
-- Raises RuntimeError if authentication times out (30s default) or fails
-- Runs authentication in daemon thread to prevent hanging
-
-## Performance Considerations
-
-- **Build phase**: 10-30 minutes (arcpy processing time)
-- **Publish phase**: 5-15 minutes per service (network-dependent)
-- **Cleanup phase**: 1-5 minutes (parallel, depends on item count)
-- **Total runtime**: 30-60+ minutes for complete pipeline
-
-### Optimization Tips
-
-- Adjust `MAX_WORKERS` based on network and server capacity (default: 8)
-- Run during off-peak hours to reduce server load
-- Monitor task execution time to identify bottlenecks
-- Use appropriate logging level (ERROR=less verbose, INFO=detailed)
-
-## Security
-
-- **Credentials**: Stored in encrypted ArcGIS configuration directory
-- **Tokens**: Retrieved from GIS objects; transmitted via HTTPS only
-- **Profile System**: Not thread-safe; GIS objects created sequentially to prevent corruption
-- **REST Endpoint**: Called directly with explicit `replacedServiceName=""` to prevent mutations
-- **Cleanup Model**: Additive (whitelist) approach prevents accidental deletion of unrelated items
-- **Owner Scope**: Cleanup restricted to `owner:{username}` for safety
-
-## General Requirements
-
-✅ **Software**:
-- ArcGIS Pro 2.8+ (standard or advanced licensing)
-- The ArcGIS Pro installation provides Python and all libraries required by these scripts
-
-✅ **Access & Infrastructure**:
-- ArcGIS Online organization with publishing privileges
-- ArcGIS Enterprise (Portal) deployment with publishing privileges
-- Network connectivity to both services
-
-✅ **Data & Configuration**:
-- Properly formatted ArcGIS Pro project (`Dispatch Map.aprx`)
-- Source layers: Address Points, Road Centerlines, Distance Markers (as applicable)
-- All layers must be accessible (hosted, local, or enterprise GDB)
-- Saved authentication profiles for AGOL and Portal
+- Credentials are entered interactively and saved in the local ArcGIS profile store; do not put passwords or tokens in YAML or commit local config files.
+- Keep deployment-specific URLs, item IDs, local/network paths, and operational data references in the ignored `scripts/config.yaml`.
+- `--publish` can create or replace hosted services. `--cleanup` permanently deletes matching items owned by the authenticated user. Review `--plan-remote` output and configured `replace_id` values before enabling these operations.
+- Test builds and service changes in an authorized non-production environment before using them for operational workflows.
 
 ## Contributing
 
@@ -547,34 +458,38 @@ https://github.com/ShelbyCounty911/DispatchMapping
 - **ArcPy Documentation**: https://pro.arcgis.com/en/pro-app/latest/arcpy
 - **ArcGIS REST API**: https://resources.arcgis.com/en/help/arcgis-rest-api/
 
+## Public Use and Data
+
+This is a public release of the repository's original automation code, not a
+release of the datasets or services used by its original deployment. The
+Unlicense permits copying, modification, redistribution, publication, and use
+of that code for commercial or noncommercial purposes.
+
+This repository and its license grant no rights to, or access to, any of the following:
+
+- Dispatch, 911, address, infrastructure, or other operational datasets
+- ArcGIS Pro project files or other materials not included in this repository
+- ArcGIS Online or Enterprise accounts, credentials, hosted services, or items
+- Esri software or third-party packages, which remain subject to their own licenses and terms
+
+Users must obtain their own software licenses, service access, and data rights,
+and comply with applicable privacy, security, contractual, and organizational
+requirements. The scripts are provided as examples and are not certified for
+emergency response or other life-safety use. Independently review, test, and
+authorize any deployment; do not rely on this software as the sole basis for
+operational decisions.
+
 ## License
 
-This is free and unencumbered software released into the public domain.
-
-Anyone is free to copy, modify, publish, use, compile, sell, or
-distribute this software, either in source code form or as a compiled
-binary, for any purpose, commercial or non-commercial, and by any
-means.
-
-In jurisdictions that recognize copyright laws, the author or authors
-of this software dedicate any and all copyright interest in the
-software to the public domain. We make this dedication for the benefit
-of the public at large and to the detriment of our heirs and
-successors. We intend this dedication to be an overt act of
-relinquishment in perpetuity of all present and future rights to this
-software under copyright law.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
-IN NO EVENT SHALL THE AUTHORS BE LIABLE FOR ANY CLAIM, DAMAGES OR
-OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
-ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
-OTHER DEALINGS IN THE SOFTWARE.
+Original code in this repository is dedicated to the public domain under the
+[Unlicense](LICENSE). Read the full [LICENSE](LICENSE), including its warranty
+disclaimer. Its grant applies only to original code in this repository and
+does not extend to the third-party software, data, services, or materials
+excluded above.
 
 ---
 
-**Version**: 2.0
-**Last Updated**: September 8th, 2026
+**Version**: 2.0.0
+**Last Updated**: October 5, 2026
 **Maintained By**: Shelby County 911 GIS/IT
 **Project**: https://github.com/ShelbyCounty911/DispatchMapping
