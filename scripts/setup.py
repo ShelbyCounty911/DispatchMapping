@@ -7,19 +7,21 @@
 import sys
 import time
 import threading
+import argparse
 import msvcrt
 import ctypes
 import ctypes.wintypes
+from pathlib import Path
 from arcgis.gis import GIS
 import os
 import configparser
+import yaml
 
 
 # ~~~~~~ User-defined variables ~~~~~~ #
 AGOL_PROFILE_NAME = "agol"
 PORTAL_PROFILE_NAME = "portal"
 DEFAULT_AGOL_URL = "https://www.arcgis.com"
-DEFAULT_PORTAL_URL = "https://webportal12-0.int.shelbycounty911.org/portal/home"
 AUTH_TIMEOUT = 30  # Seconds to wait for GIS authentication before giving up
 
 
@@ -201,8 +203,8 @@ def _gis_with_timeout(timeout: int = AUTH_TIMEOUT, **gis_kwargs) -> GIS:
 
 # ~~~~~~ Profile management ~~~~~~ #
 
-def _prompt_for_url(profile):
-    """Prompt the user to confirm or override the default URL for a profile.
+def _prompt_for_url(profile, configured_url=None):
+    """Prompt for a URL, using the configured endpoint when available.
 
     Args:
         profile (str): The name of the profile being created.
@@ -210,20 +212,11 @@ def _prompt_for_url(profile):
     Returns:
         str: The URL to use for this profile.
     """
-    if profile == AGOL_PROFILE_NAME:
-        default_url = DEFAULT_AGOL_URL
-        label = "ArcGIS Online"
-    elif profile == PORTAL_PROFILE_NAME:
-        default_url = DEFAULT_PORTAL_URL
-        label = "ArcGIS Portal"
-    else:
-        print(f"Unexpected profile name '{profile}'.")
-        return input("Enter the URL for this profile: ")
-
-    print(f"The default {label} URL is: {default_url}")
-    if ask_yes_no(f"Use the default {label} URL?"):
-        return default_url
-    return input(f"Enter alternative {label} URL: ")
+    if configured_url:
+        print(f"The configured URL for '{profile}' is: {configured_url}")
+        if ask_yes_no(f"Use the configured URL for '{profile}'?"):
+            return configured_url
+    return input(f"Enter URL for '{profile}': ").strip()
 
 
 def _prompt_for_credentials(profile):
@@ -235,13 +228,12 @@ def _prompt_for_credentials(profile):
     Returns:
         tuple[str, str, str]: The URL, username, and password.
     """
-    url = _prompt_for_url(profile)
     username = input(f"Enter '{profile}' username: ")
     password = get_password_masked("Enter password: ")
-    return url, username, password
+    return username, password
 
 
-def validate_profile(profile: str) -> bool:
+def validate_profile(profile: str, url: str) -> bool:
     """Attempt to connect to ArcGIS using an existing saved profile.
 
     Args:
@@ -251,7 +243,7 @@ def validate_profile(profile: str) -> bool:
         bool: True if the connection succeeded, False otherwise.
     """
     try:
-        gis = _gis_with_timeout(profile=profile)
+        gis = _gis_with_timeout(profile=profile, url=url)
         if gis.users.me:
             print(f"Successfully connected using profile '{profile}'.")
             return True
@@ -265,7 +257,7 @@ def validate_profile(profile: str) -> bool:
         return False
 
 
-def create_profile(profile: str) -> bool:
+def create_profile(profile: str, configured_url: str | None = None) -> bool:
     """Create and validate an ArcGIS Online or Portal profile.
 
     If a valid saved profile already exists, it is reused. Otherwise,
@@ -278,13 +270,13 @@ def create_profile(profile: str) -> bool:
     Returns:
         bool: True if the profile was created and verified, False otherwise.
     """
-    if validate_profile(profile):
-        return True
-
     print(f"Creating '{profile}' profile...")
 
     try:
-        url, username, password = _prompt_for_credentials(profile)
+        url = _prompt_for_url(profile, configured_url)
+        if validate_profile(profile, url):
+            return True
+        username, password = _prompt_for_credentials(profile)
     except Exception as exc:
         print(f"Failed to gather credentials for '{profile}': {exc}")
         return False
@@ -311,7 +303,7 @@ def create_profile(profile: str) -> bool:
         return False
 
 
-def upgrade_profile_version(profile_path=None):
+def upgrade_profile_version(profile_path=None, managed_profiles=None):
     """Remove only old-format managed profiles so arcgis can recreate them correctly.
 
     Args:
@@ -327,7 +319,8 @@ def upgrade_profile_version(profile_path=None):
     config = configparser.ConfigParser()
     config.read(profile_path)
 
-    managed_profiles = {AGOL_PROFILE_NAME, PORTAL_PROFILE_NAME}
+    if managed_profiles is None:
+        managed_profiles = {AGOL_PROFILE_NAME, PORTAL_PROFILE_NAME}
     removed = []
 
     for section in list(config.sections()):
@@ -353,6 +346,41 @@ def upgrade_profile_version(profile_path=None):
 
 # ~~~~~~ Entry point ~~~~~~ #
 
+def load_profile_urls(config_path: Path) -> dict[str, str | None]:
+    """Read authentication profile URLs, with support for the legacy VTPK URL."""
+    if not config_path.is_file():
+        raise FileNotFoundError(
+            f"Config file not found: {config_path}. Copy scripts/templates/config.yaml "
+            "to scripts/config.yaml and configure it first."
+        )
+
+    with config_path.open(encoding="utf-8") as config_file:
+        config = yaml.safe_load(config_file) or {}
+
+    authentication = config.get("authentication", {}) or {}
+    configured_profiles = authentication.get("profiles", {}) or {}
+    if not isinstance(configured_profiles, dict):
+        raise ValueError("authentication.profiles must be a mapping of profile names to URLs.")
+
+    profile_urls = {}
+    for profile, value in configured_profiles.items():
+        url = value.get("url") if isinstance(value, dict) else value
+        if isinstance(url, str) and url.strip() and "REPLACE_ME" not in url:
+            profile_urls[str(profile)] = url.strip()
+        else:
+            profile_urls[str(profile)] = None
+
+    shared = config.get("vtpks", {}).get("shared", {}) or {}
+    legacy_profile = shared.get("profile")
+    legacy_url = shared.get("url")
+    if legacy_profile and legacy_url and not profile_urls.get(legacy_profile):
+        profile_urls[legacy_profile] = legacy_url
+
+    profile_urls.setdefault(AGOL_PROFILE_NAME, DEFAULT_AGOL_URL)
+    portal_profile = authentication.get("portal_profile", PORTAL_PROFILE_NAME)
+    profile_urls.setdefault(portal_profile, None)
+    return profile_urls
+
 def main():
     """Validate connectivity for all required ArcGIS profiles.
 
@@ -360,13 +388,27 @@ def main():
     creating or re-validating credentials as needed, and reports the
     total time elapsed.
     """
-    print("Step 1: Validating connectivity...")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--config",
+        default=Path(__file__).parent / "config.yaml",
+        help="Path to the YAML config file.",
+    )
+    args = parser.parse_args()
+    config_path = Path(args.config).expanduser().resolve()
+
+    try:
+        profile_urls = load_profile_urls(config_path)
+    except (FileNotFoundError, ValueError, yaml.YAMLError) as exc:
+        parser.error(str(exc))
+
+    print(f"Validating configured ArcGIS profiles from {config_path}...")
     start_time = time.time()
 
-    upgrade_profile_version()
+    upgrade_profile_version(managed_profiles=set(profile_urls))
 
-    create_profile(AGOL_PROFILE_NAME)
-    create_profile(PORTAL_PROFILE_NAME)
+    for profile, url in profile_urls.items():
+        create_profile(profile, url)
 
     end_time = time.time()
     print(f"Time elapsed: {(end_time - start_time) / 60:.2f} minutes.\n")
