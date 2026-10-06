@@ -28,6 +28,7 @@ vtpks:
     profile: "REPLACE_ME_PROFILE_NAME"    # MUST match a key in authentication.profiles or ArcGIS profiles
     sharing: "ORG"                        # Options: ORG, EVERYONE, PRIVATE
     project: "REPLACE_ME_PROJECT_PATH"    # Path to .aprx project file (UNC paths are copied locally internally)
+    project_copy_dir: ~                    # Optional local copy directory for UNC projects; defaults to the system temp folder
     builds:
       example_vtpk_name:
         mapindex: REPLACE_ME_MAP_INDEX    # Index value of target map in APRX
