@@ -663,7 +663,7 @@ def replace_service_with_retry(
         service_id: str,
         itemid: str,
         name: str,
-        max_attempts: int = 5,
+        max_attempts: int = 3,
         base_wait: int = 15,
 ):
     """

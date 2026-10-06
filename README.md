@@ -353,8 +353,9 @@ The script enforces a 30-second authentication timeout to prevent hanging in aut
 **Cause**: Transient AGOL server-side failure (common even when service is fully ready)
 
 **Solutions**:
-- Script automatically retries with exponential backoff (15s, 30s, 60s, 120s...)
-- If all 5 retries fail (2:30 minutes total), wait 60+ seconds and re-run
+- Service replacement makes up to 3 attempts total: the initial attempt plus 2 retries. If attempts fail, the script waits 15 seconds before attempt 2 and 30 seconds before attempt 3. That is 45 seconds of backoff if all attempts fail, excluding time spent waiting for ArcGIS responses.
+- The separate 60-second pre-replacement pause is not part of the retry delay.
+- After all attempts fail, wait 60+ seconds and re-run
 - Check the status of the configured ArcGIS organization and try again later
 
 ### Service Not Ready After Publishing
