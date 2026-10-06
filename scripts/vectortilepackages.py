@@ -25,6 +25,7 @@ import argparse
 import yaml
 import sys
 import shutil
+import tempfile
 from typing import Any, Callable
 
 from contextlib import contextmanager
@@ -123,8 +124,8 @@ def _restore_unc_layer_sources(aprx_path: Path, sources: dict) -> None:
 
 
 def _copy_project(
-        src: Path, 
-        dst: Path = Path("C:\\Automation\\DispatchMapping\\project")
+        src: Path,
+        dst: Path | None = None,
         ) -> Path | None:
     """
     Copy the project directory from a network location to a local directory.
@@ -137,6 +138,8 @@ def _copy_project(
     filesystem errors return ``None``.
     """
     src = Path(src)
+    if dst is None:
+        dst = Path(tempfile.gettempdir()) / "DispatchMapping" / "project"
     dst = Path(dst)
 
     try:
@@ -166,11 +169,9 @@ def _copy_project(
                     return None
                 destination_path.mkdir(parents=True, exist_ok=True)
             elif source_path.is_file():
-                if destination_path.exists():
-                    if not destination_path.is_file():
-                        logging.error("Destination path is not a file: %s", destination_path)
-                        return None
-                    continue
+                if destination_path.exists() and not destination_path.is_file():
+                    logging.error("Destination path is not a file: %s", destination_path)
+                    return None
                 destination_path.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source_path, destination_path)
 
@@ -801,6 +802,18 @@ def publish_vtpk(
                 f"after {max_wait_attempts * wait_interval} seconds."
             )
 
+        # Only 3 sharing levels are supported: PRIVATE, ORG, and EVERYONE.
+        # Determine the appropriate sharing level based on the 'sharing' variable.
+        if sharing.upper() == "ORG":
+            sharing_lvl = SharingLevel.ORG
+        elif sharing.upper() == "PRIVATE":
+            sharing_lvl = SharingLevel.PRIVATE
+        elif sharing.upper() == "EVERYONE":
+            sharing_lvl = SharingLevel.EVERYONE
+        else:
+            print(f"Warning: Unsupported sharing level '{sharing}'. Defaulting to ORG.")
+            sharing_lvl = SharingLevel.ORG
+
         if itemid:
             search_results = gis.content.search(query=f"id:{itemid}", max_items=1)
             if search_results:
@@ -839,8 +852,7 @@ def publish_vtpk(
                     replaced_item = gis.content.get(itemid)
                     if replaced_item:
                         replaced_item.update({"title": vtpk.stem})
-                        replaced_item.sharing.sharing_level = (
-                            SharingLevel.ORG if sharing.upper() == "ORG" else SharingLevel.EVERYONE)
+                        replaced_item.sharing.sharing_level = sharing_lvl
 
                     print(
                         f"\u2713 Successfully published '{vtpk.stem}' in {gis.url}\n"
@@ -854,10 +866,8 @@ def publish_vtpk(
             # No itemid — fresh publish path
             try:
                 vtpk_service_item.update({"title": vtpk.stem})
-                vtpk_service_item.sharing.sharing_level = (
-                    SharingLevel.ORG if sharing.upper() == "ORG" else SharingLevel.EVERYONE)
-                vtpk_item.sharing.sharing_level = (
-                    SharingLevel.ORG if sharing.upper() == "ORG" else SharingLevel.EVERYONE)
+                vtpk_service_item.sharing.sharing_level = sharing_lvl
+                vtpk_item.sharing.sharing_level = sharing_lvl
 
                 print(
                     f"\u2713 Successfully published fresh layer "
@@ -1097,7 +1107,11 @@ def main():
                 print(f"\nProject path is on a network drive: {project}. Copying to "
                     f"local path...")
                 aprx_name = project.name
-                copied_dir = _copy_project(src=project)
+                project_copy_dir = shared_configs.get("project_copy_dir")
+                copied_dir = _copy_project(
+                    src=project,
+                    dst=Path(project_copy_dir) if project_copy_dir else None,
+                )
 
                 if copied_dir is not None:
                     project = copied_dir / aprx_name
