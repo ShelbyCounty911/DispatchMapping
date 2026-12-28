@@ -826,13 +826,13 @@ def publish_vtpk(
     temporary_service_name = f"{vtpk.stem}_{date_time}"
     item_properties = {
         "title": vtpk.stem,
-        "tags": "VTPK",
         "type": "Vector Tile Package",
+        "typeKeywords": "Vector Tile Layer, Vector Tile Package, Tile Package",
+        "tags": "VTPK, Vector Tile Package, Tile Package, Vector Tile Layer",
         "category": "Vector Tile Package",
         "description": description,
-        # Overwrite any existing item with the same filename in this folder
-        # instead of failing with 'Item with this filename already exists'.
-        "overwrite": True,
+        "snippet": description[:250],  # Sourcing from a sinlge config line
+        "overwrite": True, # Could be made configurable if needed in the future
     }
 
     # Create hosted folder if needed
