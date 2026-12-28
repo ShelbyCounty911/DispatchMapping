@@ -326,6 +326,74 @@ def _validate_config(cfg):
         print(f"Configuration validation passed.\n")
         return True
 
+
+def _validate_aprx(proj_path: Path) -> bool:
+    """
+    Validate the APRX project for supported layer types and geometries.
+    
+    Args:
+        proj_path (Path): Path to the APRX project file.
+
+    Returns:
+        bool: True if the APRX project passes validation, otherwise raises RuntimeError.
+    """
+    # Supported layer types for the APRX project
+    SUPPORTED_GEOMETRY = {"Point", "Polyline", "Polygon", "Multipoint"}
+    CONTAINERS = {"CIMGroupLayer", "CIMSubtypeGroupLayer"}   # judged by their children
+
+    # Validate each map and its layers in the APRX project
+    aprx = arcpy.mp.ArcGISProject(rf"{proj_path}")
+    failures = []
+
+    for m in aprx.listMaps():
+        layers = m.listLayers()
+        visible = {
+            lyr.longName: lyr.visible
+            for lyr in layers
+            if lyr.supports("VISIBLE")
+        }
+
+        for lyr in layers:
+            if not visible.get(lyr.longName, False):
+                continue
+
+            is_visible = True
+            parent_name = lyr.longName.rpartition("\\")[0]
+            while parent_name:
+                if not visible.get(parent_name, False):
+                    is_visible = False
+                    break
+                parent_name = parent_name.rpartition("\\")[0]
+
+            if not is_visible:
+                continue
+
+            # Group containers are validated through their visible children.
+            if lyr.isGroupLayer:
+                continue
+            if lyr.isBroken:
+                failures.append((m.name, lyr.longName, "broken data source"))
+                continue
+
+            # Validate the layer's CIM type and geometry
+            cim_type = type(lyr.getDefinition("V3")).__name__
+            if cim_type in CONTAINERS:
+                continue
+            if cim_type != "CIMFeatureLayer":
+                failures.append((m.name, lyr.longName, f"unsupported layer type: {cim_type}"))
+                continue
+            shape = arcpy.Describe(lyr).shapeType
+            if shape not in SUPPORTED_GEOMETRY:
+                failures.append((m.name, lyr.longName, f"unsupported geometry: {shape}"))
+                continue
+
+    if failures:
+        for failure in failures:
+            print(f"Map: {failure[0]}, Layer: {failure[1]}, Issue: {failure[2]}")
+        raise RuntimeError("APRX validation failed due to the above issues.")
+    return True
+
+
 # ---------------------------------------------------------------------------
 # Cleanup target derivation
 # ---------------------------------------------------------------------------
@@ -828,29 +896,20 @@ def publish_vtpk(
                 f"after {max_wait_attempts * wait_interval} seconds."
             )
 
-        # Only 3 sharing levels are supported: PRIVATE, ORG, and EVERYONE.
-        # Determine the appropriate sharing level based on the 'sharing' variable.
-        if sharing.upper() == "ORG":
-            sharing_lvl = SharingLevel.ORG
-        elif sharing.upper() == "PRIVATE":
-            sharing_lvl = SharingLevel.PRIVATE
-        elif sharing.upper() == "EVERYONE":
-            sharing_lvl = SharingLevel.EVERYONE
-        else:
+        # Set the sharing level based on the 'sharing' variable.
+        try:
+            sharing_lvl = SharingLevel[sharing.upper()]
+        except (AttributeError, KeyError):
             print(f"Warning: Unsupported sharing level '{sharing}'. Defaulting to ORG.")
             sharing_lvl = SharingLevel.ORG
 
         if itemid:
             search_results = gis.content.search(query=f"id:{itemid}", max_items=1)
             if search_results:
-                # PENDING: move comment block to readme
                 # AGOL holds an internal lock on a service item for roughly
                 # 60-120 seconds after a previous replace_service completes.
-                # This lock is not reflected in item.status() - the item reports
-                # 'completed' immediately - so there is no way to poll for it.
-                # A flat pre-sleep is the most reliable workaround: it ensures
-                # the lock has cleared before the first replace attempt, avoiding
-                # wasted retries against a server that will reject us regardless.
+                # This ensures that any internal locks on the service item have cleared
+                # before attempting to replace it.
                 pre_replace_wait = 60
                 print(f"Waiting {pre_replace_wait}s for lock to clear "
                       f"on '{vtpk.stem}'...")
@@ -1141,6 +1200,11 @@ def main():
 
                 if copied_dir is not None:
                     project = copied_dir / aprx_name
+
+                # Validate the copied project for supported layer types and geometries
+                # Raises RuntimeError if the APRX project fails validation to
+                # catch issues early in the workflow
+                _validate_aprx(project)
 
             # 1.2: Build unified vector tile index if specified
             # NOTE: This section only runs if a shared tile index is specified
