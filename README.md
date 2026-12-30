@@ -162,6 +162,7 @@ Maintains geocoding services used by dispatch for address lookup and verificatio
 - **Stages source data** from local datasets or ArcGIS REST feature layers, stopping the run if a source fails or returns no records
 - **Trial builds every locator** from a small temporary sample before rebuilding or publishing, so ArcGIS itself rejects bad source or destination field mappings; temporary data is removed afterwards
 - **Rebuilds locators** from staged geodatabases (address points, road centerlines, POIs, and distance markers)
+- **Checks optional known-good samples** against complete individual locators before replacement, reporting the match and Esri confidence score when available
 - **Builds composite locators** from the individual locator definitions
 - **Replaces locators safely** by building under a timestamped name and removing the old locator only after the new build succeeds; any build failure stops the run before publishing, and timestamped leftovers are removed
 - **Publishes locator services** to the configured ArcGIS Enterprise Portal
@@ -237,6 +238,12 @@ Run the locator workflow:
 ```powershell
 & $python scripts\locators.py --config scripts\config.yaml --write_to locators
 ```
+
+Optionally set `known_good` to a sample address, road, or place within any
+individual locator's build block. Omit it or use `~` or an empty string to skip
+the check. If a sample cannot be geocoded, the workflow warns and exits with
+status 0 without replacing or publishing locators; check the sample for a typo.
+A returned candidate is a sanity check, not proof that it is the intended location.
 
 Check the configured field mappings against existing staged datasets without
 building or publishing the real locators:
@@ -509,7 +516,7 @@ excluded above.
 
 ---
 
-**Version**: 2.2.0
+**Version**: 2.2.1
 **Last Updated**: December 30, 2026
 **Maintained By**: Shelby County 911 GIS/IT
 **Project**: https://github.com/ShelbyCounty911/DispatchMapping

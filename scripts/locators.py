@@ -450,6 +450,7 @@ def _parse_locator_config(
                 "alt_role": alt_role,
                 "precision": precision if precision else "GLOBAL_HIGH",
                 "version": version if version else "CURRENT_VERSION",
+                "known_good": loc_config.get("known_good"),
                 })
 
     return source_data, staged_layers, locator_data
@@ -1055,6 +1056,36 @@ def _locator_opens(path: Path) -> bool:
         _release_arcpy_locks()
 
 
+def _check_known_good(path: Path, sample: str) -> bool:
+    """Geocode an optional sample against the complete staged locator."""
+    if not isinstance(sample, str):
+        print(f"Warning: [{path.name}] known_good must be a string.")
+        return False
+    if not sample.strip():
+        return True
+
+    try:
+        candidates = arcpy.geocoding.Locator(str(path)).geocode(sample, False)
+    except Exception as exc:
+        print(f"Warning: [{path.name}] Could not geocode known_good {sample!r}: {exc}")
+        return False
+    finally:
+        _release_arcpy_locks()
+
+    if not candidates:
+        print(f"Warning: [{path.name}] No match for known_good {sample!r}; "
+              "check the sample for a typo.")
+        return False
+
+    candidate = candidates[0]
+    score = candidate.get("Score")
+    confidence = score if score is not None else "unavailable"
+    print(f"[{path.name}] known_good {sample!r} matched "
+          f"{candidate.get('Match_addr', 'a candidate')!r}; "
+          f"confidence score: {confidence}")
+    return True
+
+
 def _promote_locator(staged: Path, final: Path) -> bool:
     """Replace the old locator with a validated timestamped build."""
     if _delete_locator(locname=final.name, path=final):
@@ -1080,7 +1111,9 @@ def _sweep_staged_locators(write_to: Path, names: list[str]) -> None:
                 _delete_locator(locname=stem, path=write_to / f"{stem}.loc")
 
 
-def _build_locators(locator_data: list[dict], builds: dict, write_to: Path) -> bool:
+def _build_locators(
+    locator_data: list[dict], builds: dict, write_to: Path
+) -> bool | None:
     """
     Build individual then composite locators under timestamped names, replacing
     each old locator only after its new build succeeds.
@@ -1091,7 +1124,8 @@ def _build_locators(locator_data: list[dict], builds: dict, write_to: Path) -> b
         write_to: folder where locators are saved
 
     Return:
-        True if every locator was built and replaced
+        True if every locator was built and replaced, False for a build error,
+        or None if a known-good sample could not be verified.
     """
     stamp = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
 
@@ -1127,6 +1161,9 @@ def _build_locators(locator_data: list[dict], builds: dict, write_to: Path) -> b
                     )
                 if not (built and _locator_opens(new)):
                     return False
+                sample = item.get("known_good")
+                if sample is not None and not _check_known_good(new, sample):
+                    return None
             complete = True
         finally:
             if not complete:
@@ -1404,7 +1441,12 @@ def main() -> None:
         _trial_build_locators(locator_data)
 
     # Build and swap in the new locators; never publish after a failed build
-    if not _build_locators(locator_data, builds, Path(args.write_to)):
+    build_result = _build_locators(locator_data, builds, Path(args.write_to))
+    if build_result is None:
+        print("Warning: Known-good locator check failed; existing locators were "
+              "not replaced and nothing was published.")
+        return
+    if not build_result:
         raise RuntimeError("Locator build failed; nothing was published.")
 
     # ---- Publish locators ---------------------------------------------------

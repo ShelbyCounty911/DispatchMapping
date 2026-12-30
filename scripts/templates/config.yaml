@@ -84,6 +84,7 @@ locators:
       REPLACE_ME_LOCATOR_1:
         source_layer: "layer1"
         role: "PointAddress"              # Options: PointAddress, StreetAddress, DistanceMarker, POI
+        known_good: ~                     # Optional address or place to verify before replacement
         field_mapping:
           FEATURE_ID: "REPLACE_ME_FEATURE_ID"
           HOUSE_NUMBER: "REPLACE_ME_HOUSE_NUMBER"
