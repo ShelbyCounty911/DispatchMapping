@@ -160,8 +160,10 @@ Examples:
 Maintains geocoding services used by dispatch for address lookup and verification. The workflow is configured through YAML and:
 
 - **Stages source data** from local datasets or ArcGIS REST feature layers
+- **Trial builds every locator** from a small temporary sample before rebuilding or publishing, so ArcGIS itself rejects bad source or destination field mappings; temporary data is removed afterwards
 - **Rebuilds locators** from staged geodatabases (address points, road centerlines, POIs, and distance markers)
 - **Builds composite locators** from the individual locator definitions
+- **Replaces locators safely** by building under a timestamped name and removing the old locator only after the new build succeeds; any build failure stops the run before publishing, and timestamped leftovers are removed
 - **Publishes locator services** to the configured ArcGIS Enterprise Portal
 - **Manages sharing** and permissions for dispatch users
 - **Cleans up** old versions to reduce clutter
@@ -235,6 +237,19 @@ Run the locator workflow:
 ```powershell
 & $python scripts\locators.py --config scripts\config.yaml --write_to locators
 ```
+
+Check the configured field mappings against existing staged datasets without
+building or publishing the real locators:
+
+```powershell
+& $python -m unittest discover -s tests -p test_locator_field_mapping.py
+```
+
+This runs the same trial build as the locator workflow, so it takes a few
+minutes and needs ArcGIS Pro. Set `LOCATOR_CONFIG` to use a different
+configuration file. The staged datasets must already exist. Trial data is written
+to `locator_trial_*` folders in your temp directory and removed when the run
+ends; folders stranded by a killed run are removed by the next run after an hour.
 
 Build VTPKs locally without publishing or remote cleanup:
 
@@ -494,7 +509,7 @@ excluded above.
 
 ---
 
-**Version**: 2.0.0
-**Last Updated**: October 5, 2026
+**Version**: 2.1.0
+**Last Updated**: December 30, 2026
 **Maintained By**: Shelby County 911 GIS/IT
 **Project**: https://github.com/ShelbyCounty911/DispatchMapping
