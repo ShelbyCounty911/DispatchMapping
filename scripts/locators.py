@@ -16,12 +16,16 @@ By Bruno Blanco for Shelby County 9-1-1 of TN.
 Assisted by several Claude, Gemini, Copilot, and Chat GPT models.
 """
 
+import datetime
 import os
+import shutil
 import sys
+import tempfile
 import time
 import threading
 import traceback
 from contextlib import contextmanager
+from itertools import islice
 import warnings
 import urllib3
 from pathlib import Path
@@ -40,6 +44,11 @@ from arcgis.features import FeatureLayer
 # Roles for matching roles to field mapping
 VALID_ROLES = {"PointAddress", "StreetAddress", "POI", "DistanceMarker"}
 SINGLE_SOURCE_TYPES = [".shp", ".gpkg"]
+
+# Trial builds that validate field mappings before real locators are touched
+TRIAL_PREFIX = "locator_trial_"
+TRIAL_SAMPLE_ROWS = 50
+TRIAL_STALE_SECONDS = 3600
 
 # Auth and profile management
 AGOL_PROFILE = "agol"
@@ -236,6 +245,217 @@ def _delete_locator(locname: str, path: Path) -> bool:
     return True
 
 
+@contextmanager
+def _trial_workspace():
+    """Yield a temporary folder for trial builds and always remove it."""
+    # Sweep folders stranded by a killed run. The age check protects runs that
+    # are still in progress.
+    for stale in Path(tempfile.gettempdir()).glob(f"{TRIAL_PREFIX}*"):
+        if time.time() - stale.stat().st_mtime > TRIAL_STALE_SECONDS:
+            shutil.rmtree(stale, ignore_errors=True)
+
+    workspace = Path(tempfile.mkdtemp(prefix=TRIAL_PREFIX))
+    try:
+        yield workspace
+    finally:
+        _release_arcpy_locks()
+        shutil.rmtree(workspace, ignore_errors=True)
+        if workspace.exists():
+            print(f"Warning: Could not fully remove temporary folder: {workspace}")
+
+
+def _copy_sample(source: Path, dest: Path) -> None:
+    """Copy a few rows of a staged feature class or table."""
+    with arcpy.da.SearchCursor(str(source), ["OID@"]) as cursor:
+        oids = [str(row[0]) for row in islice(cursor, TRIAL_SAMPLE_ROWS)]
+
+    description = arcpy.Describe(str(source))
+    where = f"{description.OIDFieldName} IN ({','.join(oids)})" if oids else None
+    export = (arcpy.conversion.ExportTable if description.dataType == "Table"
+              else arcpy.conversion.ExportFeatures)
+    export(str(source), str(dest), where)
+
+
+def _trial_build(item: dict, folder: Path) -> None:
+    """Build one throwaway locator so ArcGIS validates its field mappings."""
+    inpath = item["source_path"]
+    alt_path = item["alt_source_path"]
+
+    if inpath is None:
+        raise ValueError(
+            f"No staged path configured for source layer {item['source_layer']!r}."
+        )
+    if item["role"] not in VALID_ROLES:
+        raise ValueError(f"Unexpected locator role: {item['role']!r}")
+
+    mappings = [item["field_mapping"]]
+    if alt_path is not None:
+        mappings.append(item["alt_name_fieldmap"])
+    for mapping in mappings:
+        if not isinstance(mapping, dict):
+            raise ValueError(
+                "Expecting a dict mapping that is maintained in the yaml config "
+                "as 'LOCATOR FIELD: incoming_field' for each entry.\n"
+                "Examples:\n"
+                "FEATURE_ID: nguid\n"
+                "STREET_NAME: name\n"
+                f"The values provided are: {mapping}."
+            )
+
+    folder.mkdir()
+    gdb = folder / "trial.gdb"
+    arcpy.management.CreateFileGDB(str(folder), gdb.name)
+
+    for path in {inpath, alt_path} - {None}:
+        if not arcpy.Exists(str(path)):
+            raise ValueError(f"Staged source does not exist: {path}")
+        _copy_sample(path, gdb / path.name)
+
+    alt_table = None
+    alt_field_mapping = None
+    if alt_path is not None:
+        alt_table = f"{gdb / alt_path.name} {item['alt_role']}"
+        alt_field_mapping = _normalize_field_mapping(
+            item["alt_name_fieldmap"], item["alt_role"], item["alt_name"], "secondary")
+
+    arcpy.geocoding.CreateLocator(
+        country_code="USA",
+        primary_reference_data=f"{gdb / inpath.name} {item['role']}",
+        field_mapping=_normalize_field_mapping(
+            item["field_mapping"], item["role"], item["source_layer"], "primary"),
+        out_locator=str(folder / "trial"),
+        language_code="ENG",
+        alternatename_tables=alt_table,
+        alternate_field_mapping=alt_field_mapping,
+    )
+
+
+def _missing_fields_hint(item: dict) -> str:
+    """Name mapped source fields that are absent; ArcGIS does not always say."""
+    missing = []
+    for mapping_key, path_key in (("field_mapping", "source_path"),
+                                  ("alt_name_fieldmap", "alt_source_path")):
+        mapping, path = item[mapping_key], item[path_key]
+        if not isinstance(mapping, dict) or not path or not arcpy.Exists(str(path)):
+            continue
+        fields = {field.name for field in arcpy.ListFields(str(path))}
+        missing += [f"{path.name}.{src}" for src in mapping.values()
+                    if src not in fields]
+    return f"\nFields not found in staged data: {', '.join(missing)}" if missing else ""
+
+
+def _trial_build_locators(locator_data: list[dict]) -> None:
+    """
+    Trial build every configured locator from a sample of its staged data.
+
+    Args:
+        locator_data: locator settings from _parse_locator_config()
+
+    Raises:
+        ValueError: listing every locator that ArcGIS could not build.
+    """
+    errors = []
+    with _trial_workspace() as workspace:
+        for index, item in enumerate(locator_data):
+            try:
+                _trial_build(item, workspace / str(index))
+            except Exception as exc:
+                errors.append(f"[{item['name']}] {exc}{_missing_fields_hint(item)}")
+
+    if errors:
+        raise ValueError("Trial locator build failed:\n" + "\n".join(errors))
+
+
+def _parse_locator_config(
+    builds: dict,
+    source: dict,
+) -> tuple[list[dict], dict[str, Path], list[dict]]:
+    """
+    Parse the locator sections of the yaml config.
+
+    Args:
+        builds: the locators.builds section
+        source: the locators.source_data section
+
+    Return:
+        (source_data, staged_layers, locator_data)
+    """
+    # Parse configs for source data downloads/copying
+    source_data = []
+    for source_group, source_content in source.items():
+
+        from_layer = source_content.get("from")
+        to_layer = source_content.get("to")
+        where_clause = source_content.get("where_clause")
+
+        source_data.append({
+            "from": from_layer,
+            "to": to_layer,
+            "where_clause": where_clause,
+            })
+
+    staged_layers = {
+        Path(item["to"]).name: Path(item["to"])
+        for item in source_data
+    }
+
+    # Parse configs for individual locators
+    locator_data = []
+    for loc_group, loc_content in builds.items():
+        for loc_name, loc_config in loc_content.items():
+            # print(f"Locator to build: {loc_name!r} (part of {loc_group!r})")
+
+            loc_source = loc_config.get("source_layer")
+            loc_field_mapping = loc_config.get("field_mapping", {})
+            loc_role = loc_config.get("role")
+            precision = loc_config.get("precision")
+            version = loc_config.get("version")
+
+            # Alt name tables if configured
+            alt_config = loc_config.get("alt_names")
+            alt_name_table = None   # initialize to avoid pylint warnings
+            alt_name = None   # initialize to avoid pylint warnings
+            alt_fieldmap = None # initialize to avoid pylint warnings
+            alt_role = None   # initialize to avoid pylint warnings
+            alt_source_path = None
+
+            if alt_config:
+                alt_name = alt_config.get("name")
+                alt_source = alt_config.get("source")
+                alt_type = alt_config.get("type")
+
+                alt_source_path = staged_layers.get(alt_source)
+                if alt_source_path is None:
+                    raise RuntimeError(
+                        f"No staged path configured for alternate name source "
+                        f"{alt_source!r}."
+                    )
+
+                alt_name = alt_source_path.name
+                alt_name_table = f"{alt_source_path} {alt_type}"
+                alt_fieldmap = alt_config.get("field_mapping", {})
+                alt_role = alt_config.get("type")
+
+            # Append final config values
+            locator_data.append({
+                "name": loc_name,
+                "group": loc_group,
+                "source_layer": loc_source,
+                "source_path": staged_layers.get(loc_source),
+                "field_mapping": loc_field_mapping,
+                "role": loc_role,
+                "alt_name_table": alt_name_table,
+                "alt_name": alt_name,
+                "alt_source_path": alt_source_path,
+                "alt_name_fieldmap": alt_fieldmap,
+                "alt_role": alt_role,
+                "precision": precision if precision else "GLOBAL_HIGH",
+                "version": version if version else "CURRENT_VERSION",
+                })
+
+    return source_data, staged_layers, locator_data
+
+
 def _normalize_field_mapping(
     field_mapping: dict,
     locrole: str,
@@ -264,7 +484,7 @@ def _normalize_field_mapping(
     """
     field_map = []
     if field_mapping:
-        if type.lower() in ["primary", "prim", "main"]:
+        if type.lower() in ["primary", "prim", "main"]: # consider making this configurable
             for dest, src in field_mapping.items():
                 field_map.append([f"{locrole}.{dest} {locsource}.{src}"])
 
@@ -652,9 +872,6 @@ def create_individual_loc(
             "  The source layer was not staged. Check step 1.")
         return False
 
-    if not _delete_locator(locname=outpath.name, path=outpath):
-        return False
-
     print(f"[{outpath.name}] Creating {locrole} locator at '{outpath.parent}'...")
 
     # Quick safeguard to catch configuration issues with alt name tables
@@ -712,9 +929,8 @@ def create_composite_loc(
 ) -> bool:
     """Assemble a composite locator from individual locators.
 
-    Always deletes and re-creates. The participants are rebuilt from scratch on
-    every run, and a composite stores absolute paths to them, so a retained
-    composite would reference the previous build.
+    A composite stores paths to its participants, so build it only after they
+    have their final names. The composite itself can be renamed safely.
 
     Field map handling depends on the participants' roles:
       * all ADDRESS_ROLES -> explicit map over ADDRESS_SEARCH_FIELDS, which is
@@ -800,9 +1016,6 @@ def create_composite_loc(
 
     kwargs["in_field_map"] = ";".join(field_parts)
 
-    if not _delete_locator(locname=locpath.name, path=locpath):
-        return False
-
     try:
         _release_arcpy_locks()
         arcpy.geocoding.CreateCompositeAddressLocator(**kwargs)
@@ -816,6 +1029,130 @@ def create_composite_loc(
         _release_arcpy_locks()
 
     # print(f"[{locpath}] Composite created: {locpath}")
+    return True
+
+
+def _locator_opens(path: Path) -> bool:
+    """Confirm that a newly built locator can be loaded."""
+    try:
+        arcpy.geocoding.Locator(str(path))
+        return True
+    except Exception as exc:
+        print(f"[{path.name}] Built locator cannot be opened: {exc}")
+        return False
+    finally:
+        _release_arcpy_locks()
+
+
+def _promote_locator(staged: Path, final: Path) -> bool:
+    """Replace the old locator with a validated timestamped build."""
+    if _delete_locator(locname=final.name, path=final):
+        try:
+            arcpy.management.Rename(str(staged), str(final))
+            return True
+        except Exception as exc:
+            print(f"[{final.name}] Rename failed: {exc}")
+        finally:
+            _release_arcpy_locks()
+    print(f"Warning: [{final.name}] Not replaced. The new build is kept at {staged} "
+          f"until the next run.")
+    return False
+
+
+def _sweep_staged_locators(write_to: Path, names: list[str]) -> None:
+    """Remove timestamped builds left over from an earlier run."""
+    for name in names:
+        # Match on any file, since a killed build may leave no .loc behind
+        for stem in {p.name.split(".", 1)[0] for p in write_to.glob(f"{name}_*")}:
+            stamp = stem.removeprefix(f"{name}_")
+            if len(stamp) == 14 and stamp.isdigit():
+                _delete_locator(locname=stem, path=write_to / f"{stem}.loc")
+
+
+def _build_locators(locator_data: list[dict], builds: dict, write_to: Path) -> bool:
+    """
+    Build individual then composite locators under timestamped names, replacing
+    each old locator only after its new build succeeds.
+
+    Args:
+        locator_data: locator settings from _parse_locator_config()
+        builds: the locators.builds config section
+        write_to: folder where locators are saved
+
+    Return:
+        True if every locator was built and replaced
+    """
+    stamp = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
+
+    # ---- Create individual locators -----------------------------------------
+    with _timed("Individual locators"):
+        staged = []     # (timestamped path, final path)
+        complete = False
+        try:
+            for item in locator_data:
+                new = write_to / f"{item['name']}_{stamp}.loc"
+                final = write_to / f"{item['name']}.loc"
+                staged.append((new, final))
+
+                # Normalize field mapping
+                prim_fieldmap = _normalize_field_mapping(
+                    field_mapping=item["field_mapping"],
+                    locrole=item["role"],
+                    locsource=item["source_layer"],
+                    type="primary")
+                alt_fieldmap = _normalize_field_mapping(
+                    field_mapping=item["alt_name_fieldmap"],
+                    locrole=item["alt_role"],
+                    locsource=item["alt_name"],
+                    type="secondary")
+
+                built = create_individual_loc(
+                    inpath=item["source_path"],
+                    outpath=new,
+                    field_mapping=prim_fieldmap,
+                    locrole=item["role"],
+                    alt_name_table=item["alt_name_table"],
+                    alt_field_mapping=alt_fieldmap
+                    )
+                if not (built and _locator_opens(new)):
+                    return False
+            complete = True
+        finally:
+            if not complete:
+                for new, _ in staged:
+                    _delete_locator(locname=new.name, path=new)
+
+        for new, final in staged:
+            if not _promote_locator(new, final):
+                return False
+
+    # ---- Create composite locators ------------------------------------------
+    with _timed("Composite locator creation"):
+        for group, content in builds.items():
+            if len(content) < 2:
+                print(f"Skipping composite locator creation for {group!r} "
+                    f"because more than one locator is needed to create "
+                    f"a composite. {len(content)!r} was provided.")
+                continue
+
+            new = write_to / f"{group}_{stamp}.loc"
+            complete = False
+            try:
+                complete = create_composite_loc(
+                    locpath=new,
+                    participants=[
+                        (write_to / f"{name}.loc", config["role"])
+                        for name, config in content.items()
+                    ],
+                ) and _locator_opens(new)
+            finally:
+                if not complete:
+                    _delete_locator(locname=new.name, path=new)
+
+            if not (complete and _promote_locator(new, write_to / f"{group}.loc")):
+                return False
+            print(f"Successfully created {group!r}")
+
     return True
 
 
@@ -1028,75 +1365,14 @@ def main() -> None:
             f"Error loading or constructing variables from yaml config: {e}"
         ) from e
 
-    # Parse configs for source data downloads/copying
-    source_data = []
-    for source_group, source_content in source.items():
+    # Parse the locator configuration into source data and locator build instructions
+    # This lets us reuse the parsed configuration for trial builds and final builds
+    source_data, _, locator_data = _parse_locator_config(builds, source)
 
-        from_layer = source_content.get("from")
-        to_layer = source_content.get("to")
-        where_clause = source_content.get("where_clause")
-
-        source_data.append({
-            "from": from_layer, 
-            "to": to_layer,
-            "where_clause": where_clause,
-            })
-
-    staged_layers = {
-        Path(item["to"]).name: Path(item["to"])
-        for item in source_data
-    }
-
-    # Parse configs for individual locators
-    locator_data = []
-    for loc_group, loc_content in builds.items():
-        for loc_name, loc_config in loc_content.items():
-            # print(f"Locator to build: {loc_name!r} (part of {loc_group!r})")
-            
-            loc_source = loc_config.get("source_layer")
-            loc_field_mapping = loc_config.get("field_mapping", {})
-            loc_role = loc_config.get("role")
-            precision = loc_config.get("precision")
-            version = loc_config.get("version")
-
-            # Alt name tables if configured
-            alt_config = loc_config.get("alt_names")
-            alt_name_table = None   # initialize to avoid pylint warnings
-            alt_name = None   # initialize to avoid pylint warnings
-            alt_fieldmap = None # initialize to avoid pylint warnings
-            alt_role = None   # initialize to avoid pylint warnings
-
-            if alt_config:
-                alt_name = alt_config.get("name")
-                alt_source = alt_config.get("source")
-                alt_type = alt_config.get("type")
-
-                alt_source_path = staged_layers.get(alt_source)
-                if alt_source_path is None:
-                    raise RuntimeError(
-                        f"No staged path configured for alternate name source "
-                        f"{alt_source!r}."
-                    )
-
-                alt_name = alt_source_path.name
-                alt_name_table = f"{alt_source_path} {alt_type}"
-                alt_fieldmap = alt_config.get("field_mapping", {})
-                alt_role = alt_config.get("type")
-
-            # Append final config values
-            locator_data.append({
-                "name": loc_name,
-                "group": loc_group,
-                "source_layer": loc_source,
-                "field_mapping": loc_field_mapping,
-                "role": loc_role,
-                "alt_name_table": alt_name_table,
-                "alt_name": alt_name,
-                "alt_name_fieldmap": alt_fieldmap,
-                "alt_role": alt_role,
-                "precision": precision if precision else "GLOBAL_HIGH",
-                "version": version if version else "CURRENT_VERSION",
-                })
+    # Clear anything a killed or failed run left in the output folder
+    _sweep_staged_locators(
+        Path(args.write_to),
+        [item["name"] for item in locator_data] + list(builds))
 
     # ---- Download/copy source data ----------------------------------------------
     with _timed("Source data fetching"):
@@ -1114,75 +1390,13 @@ def main() -> None:
         except Exception as e:
             print(f"Failed to copy/download one or more layer: {e}")
 
-    # ---- Create individual locators -----------------------------------------
-    with _timed("Individual locators"):
-        try:
-            for item in locator_data:
-                name = item["name"]
-                source_layer = item["source_layer"]
-                field_mapping = item["field_mapping"]
-                role = item["role"]
+    # Trial build everything before replacing or publishing any locators.
+    with _timed("Trial locator builds"):
+        _trial_build_locators(locator_data)
 
-                alt_name_table = item["alt_name_table"]
-                alt_name = item["alt_name"]
-                alt_name_fieldmap = item["alt_name_fieldmap"]
-                alt_role = item["alt_role"]
-
-                inpath = staged_layers.get(source_layer)
-                if inpath is None:
-                    raise RuntimeError(
-                        f"No staged path configured for source layer {source_layer!r}."
-                    )
-
-                # Normalize field mapping
-                prim_fieldmap = _normalize_field_mapping(
-                    field_mapping=field_mapping,
-                    locrole=role,
-                    locsource=source_layer,
-                    type="primary")
-                alt_fieldmap = _normalize_field_mapping(
-                    field_mapping=alt_name_fieldmap,
-                    locrole=alt_role,
-                    locsource=alt_name,
-                    type="secondary")
-
-                create_individual_loc(
-                    inpath=inpath,
-                    outpath=Path(args.write_to) / f"{name}.loc",
-                    field_mapping=prim_fieldmap,
-                    locrole=role,
-                    alt_name_table=alt_name_table,
-                    alt_field_mapping=alt_fieldmap
-                    )
-        except Exception as e:
-            print(f"Failed to build one or more individual locator: {e}")
-
-    # ---- Create composite locators ------------------------------------------
-    with _timed("Composite locator creation"):
-        try:
-            locator_groups: dict[str, list[tuple[Path, str]]] = {
-                group: [
-                    (Path(args.write_to) / f"{locator_name}.loc", locator_config["role"])
-                    for locator_name, locator_config in content.items()
-                ]
-                for group, content in builds.items()
-            }
-
-            for group, locs in locator_groups.items():
-                if len(locs) > 1:
-                    create_composite_loc(
-                        locpath=Path(args.write_to) / f"{group}.loc",
-                        participants=locs,
-                    )
-                    print(f"\u2713 Successfully created {group!r}")
-                else:
-                    print(f"Skipping composite locator creation for {group!r} "
-                        f"because more than one locator is needed to create "
-                        f"a composite. {len(locs)!r} was provided.")
-                    continue
-
-        except Exception as e:
-            print(f"Failed to create one or more composite locator: {e}")
+    # Build and swap in the new locators; never publish after a failed build
+    if not _build_locators(locator_data, builds, Path(args.write_to)):
+        raise RuntimeError("Locator build failed; nothing was published.")
 
     # ---- Publish locators ---------------------------------------------------
     with _timed("Publish locators"):
