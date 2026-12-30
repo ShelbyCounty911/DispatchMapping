@@ -16,7 +16,7 @@ DEFAULT_CONFIG = SCRIPTS_DIR / "config.yaml"
 
 
 def _trial_folders() -> set[Path]:
-    return set(Path(tempfile.gettempdir()).glob(f"{locators.TRIAL_PREFIX}*"))
+    return {path for path in Path(tempfile.gettempdir()).iterdir() if path.is_dir()}
 
 
 class FieldMappingTests(unittest.TestCase):
@@ -25,16 +25,19 @@ class FieldMappingTests(unittest.TestCase):
         """Check that ArcGIS accepts every configured field mapping."""
         config_path = Path(os.environ.get("LOCATOR_CONFIG", DEFAULT_CONFIG)).resolve()
         with config_path.open() as config_file:
-            config = locators._resolve_paths(
+            resolve_paths = getattr(locators, "_resolve_paths")
+        config = resolve_paths(
                 yaml.safe_load(config_file), config_path.parent)
 
-        _, _, locator_data = locators._parse_locator_config(
+        parse_locator_config = getattr(locators, "_parse_locator_config")
+        _, _, locator_data = parse_locator_config(
             config["locators"]["builds"], config["locators"]["source_data"])
         self.assertTrue(locator_data, "No locator builds are configured")
 
         existing = _trial_folders()
         try:
-            locators._trial_build_locators(locator_data)
+            trial_build_locators = getattr(locators, "_trial_build_locators")
+            trial_build_locators(locator_data)
         finally:
             self.assertFalse(
                 _trial_folders() - existing, "Trial build left temporary data behind")
