@@ -159,7 +159,7 @@ Examples:
 
 Maintains geocoding services used by dispatch for address lookup and verification. The workflow is configured through YAML and:
 
-- **Stages source data** from local datasets or ArcGIS REST feature layers
+- **Stages source data** from local datasets or ArcGIS REST feature layers, stopping the run if a source fails or returns no records
 - **Trial builds every locator** from a small temporary sample before rebuilding or publishing, so ArcGIS itself rejects bad source or destination field mappings; temporary data is removed afterwards
 - **Rebuilds locators** from staged geodatabases (address points, road centerlines, POIs, and distance markers)
 - **Builds composite locators** from the individual locator definitions
@@ -509,7 +509,7 @@ excluded above.
 
 ---
 
-**Version**: 2.1.0
+**Version**: 2.2.0
 **Last Updated**: December 30, 2026
 **Maintained By**: Shelby County 911 GIS/IT
 **Project**: https://github.com/ShelbyCounty911/DispatchMapping

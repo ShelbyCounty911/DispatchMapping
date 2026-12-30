@@ -70,9 +70,7 @@ def _timed(label: str):
         yield
     finally:
         elapsed = time.perf_counter() - start
-        print("~~~~~~")
-        print(f"{label} took {_format_duration(elapsed)}", file=sys.stderr)
-        print("~~~~~~\n")
+        print(f"~~~ {label} took {_format_duration(elapsed)} ~~~\n", file=sys.stderr)
 
 
 @contextmanager
@@ -120,8 +118,8 @@ def _normalize_url(source: str) -> str:
 
     if str(source).startswith("http") and "rest" in str(source):
         if not str(source)[-2].endswith("/") and not str(source)[-1].isdigit():
-            print(f"\u26A0 Warning: source URL of {source!r} does not include "
-                  f"the layer index. Going with the default of '0'\u26A0")
+            print(f"Warning: source URL of {source!r} does not include "
+                  f"the layer index. Going with the default of '0'")
             fixed_source = f"{source}/0"
 
     return fixed_source
@@ -266,6 +264,7 @@ def _trial_workspace():
 
 def _copy_sample(source: Path, dest: Path) -> None:
     """Copy a few rows of a staged feature class or table."""
+    oids = []
     with arcpy.da.SearchCursor(str(source), ["OID@"]) as cursor:
         oids = [str(row[0]) for row in islice(cursor, TRIAL_SAMPLE_ROWS)]
 
@@ -727,6 +726,9 @@ def fetch_source(
         profile: optional profile to use for authentication if needed
         where_clause: where clause to use for filtering imports. Useful for
             REST sources
+
+    Raises:
+        RuntimeError: if the source cannot be fetched or has no matching records
     """
     arcpy.env.overwriteOutput = True
 
@@ -754,23 +756,22 @@ def fetch_source(
                     where_clause=where_clause,
                     chunk_size=2000,
                     delay_between_chunks=1.0)
-                
-                if sdf.empty:
-                    print(f"[Warning] Query '{where_clause}' returned 0 "
-                          f"records from source.")
-                    return
-                
-                if "SHAPE" in sdf.columns:
-                    if sdf.spatial.name != "SHAPE":
-                        sdf.spatial.set_geometry("SHAPE", sr=2274)
-                    sdf.spatial.to_featureclass(location=dest)
-                else:
-                    sdf.spatial.to_table(location=dest)
 
-                print(f"\u2713 {dest.stem!r} Successfully downloaded\n")
+                if not sdf.empty:
+                    if "SHAPE" in sdf.columns:
+                        if sdf.spatial.name != "SHAPE":
+                            sdf.spatial.set_geometry("SHAPE", sr=2274)
+                        sdf.spatial.to_featureclass(location=dest)
+                    else:
+                        sdf.spatial.to_table(location=dest)
+        except Exception as exc:
+            raise RuntimeError(
+                f"Error fetching data from {fixed_url!r}: {exc}") from exc
 
-        except Exception as e:
-            print(f"Error fetching data from {fixed_url!r}")
+        if sdf.empty:
+            raise RuntimeError(
+                f"Query {where_clause!r} returned 0 records from {fixed_url!r}.")
+        print(f"{dest.stem!r} successfully downloaded\n")
 
     # ---- Option 2: Local sources --------------------------------------------
     else:
@@ -782,41 +783,50 @@ def fetch_source(
 
             # Exit early if the source gdb does not exist 
             if not arcpy.Exists(str(source)):
-                print(
+                raise RuntimeError(
                     f"'{source}' does not exist. "
                     "Source data must exist in order to proceed.")
-                return
-            try:                       
-                if arcpy.Exists(str(dest)):
-                    arcpy.management.Delete(str(dest))
-        
-                source_data_type = arcpy.Describe(str(source)).dataType
-                if source_data_type == "Table":
-                    if where_clause:
-                        arcpy.conversion.ExportTable(
-                            in_table=str(source),
-                            out_table=str(dest),
+            has_rows = False
+            try:
+                # Check for rows before replacing the previously staged copy
+                with arcpy.da.SearchCursor(
+                        str(source), ["OID@"], where_clause or None) as cursor:
+                    has_rows = next(iter(cursor), None) is not None
+
+                if has_rows:
+                    if arcpy.Exists(str(dest)):
+                        arcpy.management.Delete(str(dest))
+
+                    source_data_type = arcpy.Describe(str(source)).dataType
+                    if source_data_type == "Table":
+                        if where_clause:
+                            arcpy.conversion.ExportTable(
+                                in_table=str(source),
+                                out_table=str(dest),
+                                where_clause=where_clause)
+                        else:
+                            arcpy.management.CopyRows(
+                                in_rows=str(source),
+                                out_table=str(dest))
+                    elif where_clause:
+                        arcpy.conversion.ExportFeatures(
+                            in_features=str(source),
+                            out_features=str(dest),
                             where_clause=where_clause)
                     else:
-                        arcpy.management.CopyRows(
-                            in_rows=str(source),
-                            out_table=str(dest))
-                elif where_clause:
-                    arcpy.conversion.ExportFeatures(
-                        in_features=str(source),
-                        out_features=str(dest),
-                        where_clause=where_clause)            
-                else:
-                    arcpy.management.Copy(
-                        in_data=str(source),
-                        out_data=str(dest))
-        
-                print(f"\u2713 Successfully copied {dest.stem!r}\n")
-            
+                        arcpy.management.Copy(
+                            in_data=str(source),
+                            out_data=str(dest))
             except Exception as exc:
-                print(f"Error copying {source.name!r} to "
-                      f"{dest.name!r}: {exc}")
-        
+                raise RuntimeError(
+                    f"Error copying {source.name!r} to {dest.name!r}: {exc}"
+                ) from exc
+
+            if not has_rows:
+                raise RuntimeError(
+                    f"Query {where_clause!r} returned 0 records from '{source}'.")
+            print(f"Successfully copied {dest.stem!r}\n")
+
         # ~~~~ 2.2: Single file types ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
         elif source.suffix in SINGLE_SOURCE_TYPES:
             print(f"{source!r} has an accepted file type. BUT this feature "
@@ -825,11 +835,12 @@ def fetch_source(
             # NOTE, PENDING BRANCH: remember that pandas by itself does not
             # handle file types dynamically. Consider using polars
 
-        # ~~~~ 2.3 Warn about unsupported local file types ~~~~~~~~~~~~~~~~~~~~
+        # ~~~~ 2.3 Reject unsupported local file types ~~~~~~~~~~~~~~~~~~~~~~~~
         else:
-            print(f"\u26A0 {source!r} is a Path object, but it could not be "
-                  f"verified successfully. Expecting either a URL or a path "
-                  f"that includes the file type or the gdb and layer name.")
+            raise RuntimeError(
+                f"{source!r} is a Path object, but it could not be "
+                f"verified successfully. Expecting either a URL or a path "
+                f"that includes the file type or the gdb and layer name.")
 
 
 def create_individual_loc(
@@ -1375,20 +1386,18 @@ def main() -> None:
         [item["name"] for item in locator_data] + list(builds))
 
     # ---- Download/copy source data ----------------------------------------------
+    # fetch_source raises on failure or empty results, which stops the run
     with _timed("Source data fetching"):
-        try:
-            for item in source_data:
-                source = item["from"]
-                dest = Path(item["to"])
-                where_clause = item.get("where_clause") or "1=1"
+        for item in source_data:
+            source = item["from"]
+            dest = Path(item["to"])
+            where_clause = item.get("where_clause") or "1=1"
 
-                fetch_source(
-                    source=source,
-                    dest=Path(dest),
-                    where_clause=where_clause,
-                )
-        except Exception as e:
-            print(f"Failed to copy/download one or more layer: {e}")
+            fetch_source(
+                source=source,
+                dest=Path(dest),
+                where_clause=where_clause,
+            )
 
     # Trial build everything before replacing or publishing any locators.
     with _timed("Trial locator builds"):
