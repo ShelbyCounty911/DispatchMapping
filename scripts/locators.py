@@ -36,6 +36,7 @@ import arcpy
 import pandas as pd
 from arcgis.gis import GIS
 from arcgis.features import FeatureLayer
+from reporting import RunReport, format_duration, report_directory
 
 # ---------------------------------------------------------------------------
 # Critical parameters — edit as needed
@@ -64,13 +65,13 @@ arcpy.env.overwriteOutput = True
 
 @contextmanager
 def _timed(label: str):
-    """Print '<label>... took X minutes and Y seconds' around a block."""
+    """Print how long a block took."""
     start = time.perf_counter()
     try:
         yield
     finally:
         elapsed = time.perf_counter() - start
-        print(f"~~~ {label} took {_format_duration(elapsed)} ~~~\n", file=sys.stderr)
+        print(f"~~~ {label} took {format_duration(elapsed)} ~~~\n", file=sys.stderr)
 
 
 @contextmanager
@@ -81,27 +82,6 @@ def _allow_unverified_partner_request():
             "ignore", category=urllib3.exceptions.InsecureRequestWarning
         )
         yield
-
-
-def _format_duration(seconds: float) -> str:
-    """
-    Format a duration as 'X minutes and Y seconds' 
-    (or just seconds if under a minute).
-
-    Args:
-        seconds: float object representing time in seconds
-    
-    Returns:
-        f-string representing the formatted duration
-    """
-    total_seconds = int(round(seconds))
-    minutes, secs = divmod(total_seconds, 60)
-    if minutes == 0:
-        return f"{secs} second{'s' if secs != 1 else ''}"
-    return (
-        f"{minutes} minute{'s' if minutes != 1 else ''} "
-        f"and {secs} second{'s' if secs != 1 else ''}"
-    )
 
 
 def _normalize_url(source: str) -> str:
@@ -1199,7 +1179,7 @@ def _build_locators(
 
             if not (complete and _promote_locator(new, write_to / f"{group}.loc")):
                 return False
-            print(f"Successfully created {group!r}")
+            print(f"Successfully created {group!r}\n")
 
     return True
 
@@ -1215,7 +1195,7 @@ def publish_locator(
     max_result_size: int = 5,
     sharing: str = "ORG",
     hosted_folder: str = "Locators",
-) -> None:
+) -> bool:
     """Stage, upload, and share an address locator to the enterprise portal.
 
     Steps performed:
@@ -1282,7 +1262,7 @@ def publish_locator(
 
     except arcpy.ExecuteError:
         print(f"ArcPy Execution Error for '{locname}':\n{arcpy.GetMessages(2)}")
-        return
+        raise
 
     finally:
         # Step 6 — clean up temporary files regardless of outcome
@@ -1319,11 +1299,10 @@ def publish_locator(
             time.sleep(wait)
 
         if item is None:
-            print(
-                f"Warning: '{locname}' not found after {max_attempts} attempts. "
+            raise RuntimeError(
+                f"'{locname}' not found after {max_attempts} attempts. "
                 "Manual configuration may be required."
             )
-            return
 
         # Check existing folders for the current user
         user_folders = gis.users.me.folders
@@ -1334,14 +1313,17 @@ def publish_locator(
             print(f"Created new hosted folder: {hosted_folder!r}")
 
         # Move to hosted folder if necessary
+        moved = True
         try:
             item.move(hosted_folder)
             # print(f"Item moved to folder '{hosted_folder}'.")
         except Exception as folder_exc:
             print(f"Warning: Could not move item to folder: {folder_exc}")
+            moved = False
 
         item.sharing.sharing_level = sharing
         print(f"\u2713 Locator '{locname}' published and shared successfully.\n")
+        return moved
 
     except Exception as exc:
         print(
@@ -1349,43 +1331,41 @@ def publish_locator(
             f"({type(exc).__name__}): {exc}"
         )
         traceback.print_exc()
+        raise
 
 
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
 
-def main() -> None:
-    # NOTE: This script derives all necessary paths, configurations, 
-    # and arguments for building locators from the provided YAML config file 
-    # and default workspace settings. The script itself is designed to be as 
-    # agnostic as possible.
-
-    # Set up default paths
+def _parse_args() -> argparse.Namespace:
+    """Read the command line. Defaults are relative to this script's folder."""
     def_workspace = Path(__file__).parent.resolve()
-    configs_path = Path(def_workspace / "config.yaml")
 
-    # Set up argparse
     ap = argparse.ArgumentParser(
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    ap.add_argument("--config", default=Path(configs_path),
+    ap.add_argument("--config", default=def_workspace / "config.yaml",
                     help="Path to config file that has additional settings.")
     ap.add_argument("--workspace", default=def_workspace,
                     help="Workspace project dir.")
     ap.add_argument("--write_to", default=def_workspace.parent / "locators",
                     help="Dir where locators are saved")
-    args = ap.parse_args()
+    return ap.parse_args()
 
-    # ---- Load config --------------------------------------------------------
-    config_path = Path(args.config).resolve()
+
+def _load_config(config_path: Path) -> dict:
+    """Read the YAML config and resolve its relative paths."""
     if not config_path.is_file():
         raise RuntimeError(f"Config file not found: {config_path}")
     with config_path.open() as f:
         cfg = yaml.safe_load(f) or {}
-    cfg = _resolve_paths(cfg, config_path.parent)
+    return _resolve_paths(cfg, config_path.parent)
 
+
+def _portal_settings(cfg: dict) -> dict:
+    """Return the publish_locator() connection arguments, or fail if unset."""
     authentication = cfg.get("authentication", {}) or {}
     profiles = authentication.get("profiles", {}) or {}
     portal_profile = authentication.get("portal_profile", PORTAL_PROFILE)
@@ -1403,74 +1383,131 @@ def main() -> None:
             "authentication.portal_server_url before publishing locators."
         )
 
-    # --- Load values from yaml -----------------------------------------------
-    # Fetch yaml config and fail loudly if the config is misconfigured
+    return {
+        "profile": portal_profile,
+        "portal_url": portal_url,
+        "server_url": server_url,
+    }
+
+
+def _fetch_all_sources(source_data: list[dict]) -> None:
+    """Copy or download every source into the staging GDB."""
+    # fetch_source raises on failure or empty results, which stops the run
+    for item in source_data:
+        fetch_source(
+            source=item["from"],
+            dest=Path(item["to"]),
+            where_clause=item.get("where_clause") or "1=1",
+        )
+
+
+def _build_and_record(
+    locator_data: list[dict], builds: dict, write_to: Path, report: RunReport
+) -> bool:
+    """
+    Build and swap in the new locators, recording the outcome.
+
+    Returns:
+        True if it is safe to publish. False if a known-good check failed.
+
+    Raises:
+        RuntimeError: If the build fails.
+    """
+    try:
+        build_result = _build_locators(locator_data, builds, write_to)
+    except Exception:
+        report.record("Build locators", "failure", "See the process output for details.")
+        raise
+    if build_result is None:
+        print("Warning: Known-good locator check failed; existing locators were "
+              "not replaced and nothing was published.")
+        report.record("Build locators", "warning",
+                      "Known-good check failed; existing locators were not replaced or published.")
+        return False
+    if not build_result:
+        report.record("Build locators", "failure", "Nothing was published.")
+        raise RuntimeError("Locator build failed; nothing was published.")
+    report.record("Build locators", "success")
+    return True
+
+
+def _publish_all(
+    builds: dict, write_to: Path, portal: dict, report: RunReport
+) -> None:
+    """Publish every composite locator, attempting all before reporting failure."""
+    failed = []
+    for group, members in builds.items():
+        try:
+            with report.step(f"Publish locator {group}"):
+                moved = publish_locator(
+                    locname=group,
+                    locdata=str(write_to / f"{group}.loc"),
+                    desc=f"Composite locator containing: {', '.join(members)}",
+                    **portal,
+                )
+            if moved is False:
+                report.record(f"Move locator {group}", "warning",
+                              "Published, but could not move to the hosted folder.")
+        except Exception as exc:
+            print(
+                f"Failed to publish locator '{group}' "
+                f"({type(exc).__name__}): {exc}"
+            )
+            traceback.print_exc()
+            failed.append(group)
+
+    if failed:
+        raise RuntimeError("One or more locator publications failed.")
+
+
+def _run_workflow(cfg: dict, write_to: Path, report: RunReport) -> None:
+    """The locator workflow from start to finish, in the order it runs."""
+    # 1. Check the config before doing any slow work
+    portal = _portal_settings(cfg)
     try:
         builds = cfg["locators"]["builds"]
-        source = cfg["locators"]["source_data"]
+        sources = cfg["locators"]["source_data"]
     except Exception as e:
         raise RuntimeError(
             f"Error loading or constructing variables from yaml config: {e}"
         ) from e
+    if not builds:
+        report.record("Locator configuration", "warning",
+                      "No locator builds are configured.")
+    source_data, _, locator_data = _parse_locator_config(builds, sources)
 
-    # Parse the locator configuration into source data and locator build instructions
-    # This lets us reuse the parsed configuration for trial builds and final builds
-    source_data, _, locator_data = _parse_locator_config(builds, source)
-
-    # Clear anything a killed or failed run left in the output folder
+    # 2. Clear anything a killed or failed run left in the output folder
     _sweep_staged_locators(
-        Path(args.write_to),
-        [item["name"] for item in locator_data] + list(builds))
+        write_to, [item["name"] for item in locator_data] + list(builds))
 
-    # ---- Download/copy source data ----------------------------------------------
-    # fetch_source raises on failure or empty results, which stops the run
-    with _timed("Source data fetching"):
-        for item in source_data:
-            source = item["from"]
-            dest = Path(item["to"])
-            where_clause = item.get("where_clause") or "1=1"
+    # 3. Stage the source data
+    with report.step("Source data fetching"), _timed("Source data fetching"):
+        _fetch_all_sources(source_data)
 
-            fetch_source(
-                source=source,
-                dest=Path(dest),
-                where_clause=where_clause,
-            )
-
-    # Trial build everything before replacing or publishing any locators.
-    with _timed("Trial locator builds"):
+    # 4. Trial build everything before replacing or publishing any locators
+    with report.step("Trial locator builds"), _timed("Trial locator builds"):
         _trial_build_locators(locator_data)
 
-    # Build and swap in the new locators; never publish after a failed build
-    build_result = _build_locators(locator_data, builds, Path(args.write_to))
-    if build_result is None:
-        print("Warning: Known-good locator check failed; existing locators were "
-              "not replaced and nothing was published.")
+    # 5. Build and swap in the new locators; stop here if not safe to publish
+    if not _build_and_record(locator_data, builds, write_to, report):
         return
-    if not build_result:
-        raise RuntimeError("Locator build failed; nothing was published.")
 
-    # ---- Publish locators ---------------------------------------------------
+    # 6. Publish
     with _timed("Publish locators"):
-        for pgroup, loc_content in builds.items():
-            # Build a string list of participant locators
-            # (e.g., "PtAddress_General, StAddress_General")
-            loc_names = ", ".join(loc_content.keys())
+        _publish_all(builds, write_to, portal, report)
 
-            try:
-                publish_locator(
-                    locname=pgroup,
-                    locdata=str(Path(args.write_to) / f"{pgroup}.loc"),
-                    profile=portal_profile,
-                    portal_url=portal_url,
-                    server_url=server_url,
-                    desc=f"Composite locator containing: {loc_names}"
-                )
-            except Exception as exc:
-                print(
-                    f"Failed to publish locator '{pgroup}' "
-                    f"({type(exc).__name__}): {exc}"
-                )
-                traceback.print_exc()
+
+def main() -> None:
+    # All paths and settings come from the command line and the YAML config,
+    # which keeps the script itself as agnostic as possible.
+    args = _parse_args()
+    config_path = Path(args.config).resolve()
+    cfg = _load_config(config_path)
+
+    # RunReport writes the dashboard summary when the block exits, even on error
+    with RunReport(report_directory(cfg, config_path),
+                   "locators", "build and publish") as report:
+        _run_workflow(cfg, Path(args.write_to), report)
 
 
 if __name__ == "__main__":

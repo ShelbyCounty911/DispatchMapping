@@ -24,6 +24,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="locators.py" />
+    <Compile Include="reporting.py" />
     <Compile Include="setup.py" />
     <Compile Include="vectortilepackages.py" />
   </ItemGroup>

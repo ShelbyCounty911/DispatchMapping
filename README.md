@@ -217,6 +217,43 @@ logging.basicConfig(
 Logging level and the remote-cleanup worker limit remain script settings; service
 endpoints and project paths belong in the YAML config.
 
+### Static run dashboard
+
+Both workflows can write static HTML summaries to a local or network directory:
+
+```yaml
+reporting:
+  directory: '\\server\share\dispatch-status'  # or a local directory
+```
+
+Set `directory` to `~`, or omit `reporting`, to disable dashboard output.
+Relative paths are resolved relative to the YAML file. The account running the
+script needs permission to create and replace files in this directory.
+
+Open `index.html` to see both workflows side by side as status cards. The card
+headings link to `locators.html` and `vtpks.html`. Each workflow replaces only
+its own latest completed summary and then rebuilds `index.html`.
+The cards show the mode, timestamps, duration, and individual step outcomes,
+plus how long ago each run completed. An open page reloads every five minutes.
+They do not keep run history or report live progress. An old completion time
+may indicate a missed, interrupted, or still-running job; use an external
+monitor if missed jobs must generate alerts.
+
+The summaries omit raw exception messages and tracebacks; consult process output
+for diagnostics. Build names and operational status are visible on the pages,
+so restrict access appropriately. A separate web server is required to serve
+the directory; configuring a Cloudflare tunnel is outside these scripts.
+
+An unhandled workflow error or failed required build, publication, or cleanup
+returns a nonzero exit code. A known-good locator mismatch remains a warning
+with exit code 0 and no locator publication. If the dashboard is enabled and
+writing it fails, the process exits nonzero and prints the reporting error.
+Failures before the configuration can be loaded, abrupt termination, and
+machine outages may leave the previous summary unchanged. If publishing a
+summary fails after the workflow page was replaced, the page may show the
+workflow outcome even though reporting itself failed; check the process exit
+code and output.
+
 ## Usage
 
 Run commands from the repository root in PowerShell. Set the ArcGIS Pro
@@ -516,7 +553,7 @@ excluded above.
 
 ---
 
-**Version**: 2.2.1
+**Version**: 2.4.0
 **Last Updated**: December 30, 2026
 **Maintained By**: Shelby County 911 GIS/IT
 **Project**: https://github.com/ShelbyCounty911/DispatchMapping

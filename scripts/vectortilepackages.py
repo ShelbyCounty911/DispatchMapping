@@ -32,6 +32,7 @@ from contextlib import contextmanager
 
 import arcpy
 from arcgis.gis import GIS, SharingLevel
+from reporting import RunReport, format_duration, report_directory
 
 # ---------------------------------------------------------------------------
 # Constants and logging settings
@@ -187,27 +188,6 @@ def _copy_project(
         return None
 
 
-def _format_duration(seconds: float) -> str:
-    """
-    Format a duration as 'X minutes and Y seconds' 
-    (or just seconds if under a minute).
-
-    Args:
-        seconds: float object representing time in seconds
-    
-    Returns:
-        f-string representing the formatted duration
-    """
-    total_seconds = int(round(seconds))
-    minutes, secs = divmod(total_seconds, 60)
-    if minutes == 0:
-        return f"{secs} second{'s' if secs != 1 else ''}"
-    return (
-        f"{minutes} minute{'s' if minutes != 1 else ''} "
-        f"and {secs} second{'s' if secs != 1 else ''}"
-    )
-
-
 def _resolve_paths(cfg: dict, base_dir: Path) -> dict:
     """
     Recursively resolve relative paths in the config against base_dir.
@@ -240,14 +220,14 @@ def _resolve_paths(cfg: dict, base_dir: Path) -> dict:
 
 @contextmanager
 def _timed(label: str):
-    """Print '<label>... took X minutes and Y seconds' around a block."""
+    """Print how long a block took."""
     start = time.perf_counter()
     try:
         yield
     finally:
         elapsed = time.perf_counter() - start
         print("\n~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~")
-        print(f"{label} took {_format_duration(elapsed)}", file=sys.stderr)
+        print(f"{label} took {format_duration(elapsed)}", file=sys.stderr)
         print("~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~")
 
 
@@ -586,9 +566,10 @@ def create_tileindex(
 
     except Exception as exc:
         print(
-            f"\u2717 An error occurred while attempting to create the tile "
+            f"An error occurred while attempting to create the tile "
             f"index at {out_fc!r} for {proj_map}: {exc}"
         )
+        raise
 
 
 def create_vtpk(
@@ -655,7 +636,7 @@ def create_vtpk(
         logging.error(
             "\u2717 Error creating vtpk: %s", arcpy.GetMessages(2)
         )
-        return None
+        raise
 
 
 def replace_service_via_rest(
@@ -816,8 +797,8 @@ def publish_vtpk(
         gis (GIS):              Authenticated GIS object.
         sharing (str):          Sharing level for the published item (e.g., "ORG", "PUBLIC").
 
-    Returns:
-        Item: The published service item if successful, None otherwise.
+    Raises:
+        RuntimeError: If uploading, publishing, or replacing a service fails.
     """
     if not itemid:
         _ensure_fresh_service_title_available(gis=gis, title=vtpk.stem)
@@ -848,8 +829,7 @@ def publish_vtpk(
         print(f"Starting update for '{vtpk.stem}'...")
         vtpk_item = folder.add(item_properties, vtpk)
         if not vtpk_item:
-            print(f"ERROR: Could not upload '{vtpk}'")
-            return None
+            raise RuntimeError(f"Could not upload '{vtpk}'")
 
         # Unwrap Job -> Item before any further operations
         vtpk_item = (
@@ -864,11 +844,11 @@ def publish_vtpk(
 
         # Check if the publish operation returned a valid service item
         if vtpk_service_item is None:
-            print(f"\u2717 Failed to publish '{vtpk.stem}'. Aborting...")
-            return None
+            raise RuntimeError(f"Failed to publish '{vtpk.stem}'")
 
         # Update the VTPK item's title to match the VTPK filename
-        vtpk_item.update({"title": vtpk.stem})
+        if not vtpk_item.update({"title": vtpk.stem}):
+            raise RuntimeError(f"Could not update package title for '{vtpk.stem}'.")
 
         # Wait for the service to be fully ready before replacing
         service_id = vtpk_service_item.id
@@ -935,22 +915,29 @@ def publish_vtpk(
                     # Re-fetch the now-replaced item by the original stable itemid
                     # after replace_service() consumes it.
                     replaced_item = gis.content.get(itemid)
-                    if replaced_item:
-                        replaced_item.update({"title": vtpk.stem})
-                        replaced_item.sharing.sharing_level = sharing_lvl
+                    if not replaced_item:
+                        raise RuntimeError(f"Replaced item '{itemid}' could not be found.")
+                    if not replaced_item.update({"title": vtpk.stem}):
+                        raise RuntimeError(f"Could not update service title for '{vtpk.stem}'.")
+                    replaced_item.sharing.sharing_level = sharing_lvl
 
                     print(
                         f"\u2713 Successfully published '{vtpk.stem}' in {gis.url}\n"
                     )
                 # If all retries failed, the temp service is left in place and
                 # the error has already been printed by replace_service_with_retry.
+                else:
+                    raise RuntimeError(f"Service replacement failed for '{vtpk.stem}'.")
             else:
-                print(f"ItemID '{itemid}' not found. Leaving new item as is.")
-                print("\u26A0: Apps that depend on static ItemIDs may break.")
+                raise RuntimeError(
+                    f"ItemID '{itemid}' not found. Leaving new item as is; "
+                    "apps depending on the stable ItemID may break."
+                )
         else:
             # No itemid — fresh publish path
             try:
-                vtpk_service_item.update({"title": vtpk.stem})
+                if not vtpk_service_item.update({"title": vtpk.stem}):
+                    raise RuntimeError(f"Could not update service title for '{vtpk.stem}'.")
                 vtpk_service_item.sharing.sharing_level = sharing_lvl
                 vtpk_item.sharing.sharing_level = sharing_lvl
 
@@ -960,14 +947,15 @@ def publish_vtpk(
                     f"with new ItemID: {service_id}\n"
                 )
             except Exception as exc:
-                print(f"\u26A0 Could not finalize fresh publish for "
+                print(f"Could not finalize fresh publish for "
                       f"'{vtpk.stem}': {exc}")
                 traceback.print_exc()
+                raise
 
     except Exception as exc:
-        print(f"\u2718 [ERROR] publish_vtpk failed for '{vtpk.stem}'\n")
+        print(f"[ERROR] publish_vtpk failed for '{vtpk.stem}'\n")
         traceback.print_exc()
-        return None
+        raise
 
 
 def hosted_file_cleanup(
@@ -1015,6 +1003,7 @@ def hosted_file_cleanup(
         print(f"No items found of type '{layer_type}'.")
         return
 
+    failed = []
     for item in results:
         # Skip stable services that apps depend on via their fixed ItemID.
         if item.id in protected_ids:
@@ -1039,10 +1028,14 @@ def hosted_file_cleanup(
             if live_item is None:
                 print(f"Skipping already-deleted item: {item.title}")
                 continue
-            live_item.delete(permanent=True)
+            if not live_item.delete(permanent=True):
+                raise RuntimeError("Delete returned an unsuccessful result.")
             print(f"Deleted: {item.title} ({item.type})")
         except Exception as exc:
             print(f"Error deleting item {item.title}: {exc}")
+            failed.append(item.title)
+    if failed:
+        raise RuntimeError(f"Could not delete {len(failed)} cleanup item(s).")
 
 
 def run_with_thread_pool(
@@ -1057,6 +1050,7 @@ def run_with_thread_pool(
         worker_fn: Callable that accepts a single task argument.
         label:     Human-readable label used in progress/error messages.
     """
+    failures = []
     with ThreadPoolExecutor(max_workers=MAX_WORKERS) as executor:
         futures = {executor.submit(worker_fn, task): task for task in tasks}
         for future in as_completed(futures):
@@ -1065,24 +1059,28 @@ def run_with_thread_pool(
                 print(f"[{label}] Completed: {result}")
             except Exception as exc:
                 print(f"[{label}] Task failed: {exc}")
+                failures.append(exc)
+    if failures:
+        raise RuntimeError(f"{label}: {len(failures)} task(s) failed.")
 
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
 
-def main():
-    """Main entry point for the vector tile package build and publish script."""
+def _parse_args() -> argparse.Namespace:
+    """
+    Read the command line. Defaults are relative to this script's folder.
 
-    # Set up default paths
+    Also sets args.build: VTPKs are built unless the run only cleans up or
+    only plans a cleanup.
+    """
     def_workspace = Path(__file__).parent.resolve()
-    configs_path = Path(def_workspace / "config.yaml")
 
-    # Set up argparse
     ap = argparse.ArgumentParser(
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    ap.add_argument("--config", default=Path(configs_path),
+    ap.add_argument("--config", default=def_workspace / "config.yaml",
                     help="Path to config file that has additional settings.")
     ap.add_argument("--workspace", default=def_workspace,
                     help="Workspace project dir.")
@@ -1107,27 +1105,37 @@ def main():
     if args.plan_remote and (args.publish or args.cleanup):
         ap.error("--plan-remote cannot be combined with --publish or --cleanup.")
 
-    build_vtpks = not args.plan_remote and (args.publish or not args.cleanup)
+    args.build = not args.plan_remote and (args.publish or not args.cleanup)
     if not (args.publish or args.cleanup or args.plan_remote):
         print(
             "Build-only mode: remote publishing and cleanup are disabled. "
             "Use --publish and/or --cleanup to enable them."
         )
+    return args
 
-    # ---- Load config --------------------------------------------------------
-    config_path = Path(args.config).resolve()
+
+def _mode_label(args: argparse.Namespace) -> str:
+    """Describe what this run does, for the dashboard summary."""
+    modes = (
+        (args.build, "build"),
+        (args.publish, "publish"),
+        (args.cleanup, "cleanup"),
+        (args.plan_remote, "remote cleanup plan"),
+    )
+    return ", ".join(name for enabled, name in modes if enabled)
+
+
+def _load_config(config_path: Path) -> dict:
+    """Read the YAML config and resolve its relative paths."""
     if not config_path.is_file():
         raise RuntimeError(f"Config file not found: {config_path}")
     with config_path.open() as f:
         cfg = yaml.safe_load(f) or {}
-    cfg = _resolve_paths(cfg, config_path.parent)
+    return _resolve_paths(cfg, config_path.parent)
 
-    # ---- Validate config format ---------------------------------------------
-    if not _validate_config(cfg):
-        raise RuntimeError("Configuration validation failed.")
 
-    # ---- Load values from yaml -----------------------------------------------
-    # Fetch yaml config and fail loudly if the config is misconfigured
+def _load_build_items(cfg: dict) -> list[dict]:
+    """Return one settings dict per vector tile package listed in the config."""
     try:
         # Fetch shared and individual configurations from the yaml config. Empty dicts if not provided
         shared_configs = cfg["vtpks"].get("shared", {})
@@ -1176,130 +1184,167 @@ def main():
         raise RuntimeError(
             f"Error loading or constructing variables from yaml config: {e}"
         ) from e
+    if not yaml_config:
+        raise RuntimeError("No vector tile package builds are configured.")
+    return yaml_config
 
-    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    # Phase 1: Build vector tile packages
-    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~  
-       
-    if build_vtpks and shared_configs and yaml_config:
-        with _timed("Shared VTPK processing. Shared config stream"):
 
-             # 1.1: Copy network data if necessary (detected if network paths are used) 
-            project = Path(shared_configs.get("project"))
-            if project.is_absolute() and (project.drive.startswith(r'\\') 
-                                        or project.drive.startswith(r'//')):
-                # Copy to a local path to avoid network issues and delays
-                print(f"\nProject path is on a network drive: {project}. Copying to "
-                    f"local path...")
-                aprx_name = project.name
-                project_copy_dir = shared_configs.get("project_copy_dir")
-                copied_dir = _copy_project(
-                    src=project,
-                    dst=Path(project_copy_dir) if project_copy_dir else None,
-                )
+def _local_project(shared: dict) -> Path:
+    """Return the APRX to build from, copying it locally if it is on a share."""
+    project_value = shared.get("project")
+    if not isinstance(project_value, (str, os.PathLike)):
+        raise RuntimeError("Shared configuration must specify a 'project' path.")
 
-                if copied_dir is not None:
-                    project = copied_dir / aprx_name
+    project = Path(project_value)
+    if project.is_absolute() and (project.drive.startswith(r'\\')
+                                  or project.drive.startswith(r'//')):
+        # Copy to a local path to avoid network issues and delays
+        print(f"\nProject path is on a network drive: {project}. Copying to "
+              f"local path...")
+        aprx_name = project.name
+        project_copy_dir = shared.get("project_copy_dir")
+        copied_dir = _copy_project(
+            src=project,
+            dst=Path(project_copy_dir) if project_copy_dir else None,
+        )
 
-                # Validate the copied project for supported layer types and geometries
-                # Raises RuntimeError if the APRX project fails validation to
-                # catch issues early in the workflow
-                _validate_aprx(project)
+        if copied_dir is not None:
+            project = copied_dir / aprx_name
 
-            # 1.2: Build unified vector tile index if specified
-            # NOTE: This section only runs if a shared tile index is specified
-            sharedconfig_flag = cfg["vtpks"]["shared"].get("tileindex", True)
-            s_index = Path(args.write_to, "vtpk_data.gdb", "shared_tileindex")
-            if sharedconfig_flag:  
-                create_tileindex(
-                    proj_path=project,
-                    map_index=0,
-                    out_fc=s_index)
+        # Validate the copied project for supported layer types and geometries
+        # Raises RuntimeError if the APRX project fails validation to
+        # catch issues early in the workflow
+        _validate_aprx(project)
+    return project
 
-            # 1.3: Build vector tile packages
-            for item in yaml_config:
-                create_vtpk(
-                    proj_path=project,
-                    map_index=item["map_index"],
-                    vtpk=Path(args.write_to, f"{item['vtpk_name']}.vtpk"),
-                    tile_index_fc=s_index,
-                )
 
-    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    # Phase 2: Publish vector tile packages
-    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    
-    if args.publish and shared_configs and yaml_config:
-        with _timed("Shared vector tile package publishing"):
+def _build_all(
+    shared: dict, items: list[dict], write_to: Path, report: RunReport
+) -> None:
+    """Create the shared tile index (if enabled), then every package."""
+    project = _local_project(shared)
 
-            # 2.1: Authenticate a single time using the main thread to avoid
-                # authentication issues that can arise from concurrent logins.
-            shared_prof = cfg["vtpks"]["shared"].get("profile", None)
-            shared_url = yaml_config[0]["url"]
+    use_tileindex = shared.get("tileindex", True)
+    tileindex = write_to / "vtpk_data.gdb" / "shared_tileindex"
+    if use_tileindex:
+        with report.step("Create shared tile index"):
+            create_tileindex(proj_path=project, map_index=0, out_fc=tileindex)
 
-            print(f"\nDetected shared authentication. Authenticating shared "
-                        f"profile: {shared_prof} for publishing phase...")
-            pshared_login = get_gis(profile=shared_prof, url=shared_url)
-            if pshared_login:
-                print(f"\U0001f512 Shared authentication successful for "
-                        f"profile: {shared_prof} \U0001f512 \n")
-
-            # 2.2: Share vector tile packages using the authenticated shared login
-            for item in yaml_config:
-                publish_vtpk(
-                    itemid = item["replace_id"],
-                    vtpk = Path(args.write_to, f"{item['vtpk_name']}.vtpk"),
-                    description = item["description"],
-                    sharing = item["sharing"],
-                    gis = pshared_login, # type: ignore
-                    )
-
-    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    # Phase 3: Cleanup hosted files
-    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ 
-
-    # NOTE: Cleanup is additive: items are only deleted if they match a pattern
-    # derived from yaml_config. Unrelated items in the same AGOL/Portal
-    # account are left untouched.
-    if (args.cleanup or args.plan_remote) and shared_configs and yaml_config:
-        with _timed("Hosted file cleanup"):
-
-            # 2.1: Authenticate a single time using the main thread to avoid
-            # authentication issues that can arise from concurrent logins.
-            shared_prof = cfg["vtpks"]["shared"].get("profile", None)
-            shared_url = yaml_config[0]["url"]
-
-            print(f"\nDetected shared authentication. Authenticating shared "
-                        f"profile: {shared_prof} for cleanup phase...")
-            cshared_login = get_gis(profile=shared_prof, url=shared_url)
-            if cshared_login:
-                print(f"\U0001f512 Shared authentication successful for "
-                        f"profile: {shared_prof} \U0001f512 \n")
-
-            cleanup_targets = _build_cleanup_targets(yaml_config)
-            protected_ids = frozenset(
-                item["replace_id"] for item in yaml_config if item.get("replace_id"))
-
-            cleanup_tasks = [
-                (
-                    layer_type,
-                    cshared_login,
-                    cleanup_targets.get(layer_type, []),
-                    # Protect stable service IDs for service types;
-                    # packages need no protection.
-                    protected_ids if layer_type == "Vector Tile Layer" else frozenset(),
-                    args.plan_remote,
-                )
-                for layer_type in ("Vector Tile Package", "Vector Tile Layer")
-            ]
-
-            action = "Planning remote cleanup" if args.plan_remote else "Cleaning up old remote files"
-            print(f"{action} (up to {MAX_WORKERS} threads)...")
-            run_with_thread_pool(
-                tasks=cleanup_tasks,
-                worker_fn=_cleanup_task,
-                label="Remote cleanup plan" if args.plan_remote else "Remote cleanup",
+    for item in items:
+        with report.step(f"Build VTPK {item['vtpk_name']}"):
+            create_vtpk(
+                proj_path=project,
+                map_index=item["map_index"],
+                vtpk=write_to / f"{item['vtpk_name']}.vtpk",
+                tile_index_fc=tileindex if use_tileindex else None,
             )
+
+
+def _shared_login(shared: dict, items: list[dict], phase: str):
+    """
+    Authenticate once on the main thread, which avoids the problems that
+    concurrent logins can cause.
+    """
+    profile = shared.get("profile")
+    if not isinstance(profile, str):
+        raise RuntimeError("Missing required shared authentication profile")
+    print(f"\nDetected shared authentication. Authenticating shared "
+          f"profile: {profile} for {phase} phase...")
+    gis = get_gis(profile=profile, url=items[0]["url"])
+    if gis:
+        print(f"\U0001f512 Shared authentication successful for "
+              f"profile: {profile} \U0001f512 \n")
+    return gis
+
+
+def _publish_all(
+    shared: dict, items: list[dict], write_to: Path, report: RunReport
+) -> None:
+    """Upload every package and replace or create its hosted service."""
+    gis = _shared_login(shared, items, "publishing")
+    for item in items:
+        with report.step(f"Publish VTPK {item['vtpk_name']}"):
+            publish_vtpk(
+                itemid=item["replace_id"],
+                vtpk=write_to / f"{item['vtpk_name']}.vtpk",
+                description=item["description"],
+                sharing=item["sharing"],
+                gis=gis,  # type: ignore
+            )
+
+
+def _cleanup_remote(
+    shared: dict, items: list[dict], plan_only: bool, report: RunReport
+) -> None:
+    """
+    Delete stale hosted items, or only list them if plan_only is set.
+
+    Items are only deleted if they match a pattern derived from the configured
+    builds. Unrelated items in the same AGOL/Portal account are left untouched.
+    """
+    gis = _shared_login(shared, items, "cleanup")
+    cleanup_targets = _build_cleanup_targets(items)
+    protected_ids = frozenset(
+        item["replace_id"] for item in items if item.get("replace_id"))
+
+    cleanup_tasks = [
+        (
+            layer_type,
+            gis,
+            cleanup_targets.get(layer_type, []),
+            # Protect stable service IDs for service types;
+            # packages need no protection.
+            protected_ids if layer_type == "Vector Tile Layer" else frozenset(),
+            plan_only,
+        )
+        for layer_type in ("Vector Tile Package", "Vector Tile Layer")
+    ]
+
+    action = "Planning remote cleanup" if plan_only else "Cleaning up old remote files"
+    print(f"{action} (up to {MAX_WORKERS} threads)...")
+    with report.step("Plan remote cleanup" if plan_only else "Remote cleanup"):
+        run_with_thread_pool(
+            tasks=cleanup_tasks,
+            worker_fn=_cleanup_task,
+            label="Remote cleanup plan" if plan_only else "Remote cleanup",
+        )
+
+
+def _run_workflow(args: argparse.Namespace, cfg: dict, report: RunReport) -> None:
+    """The vector tile workflow from start to finish, in the order it runs."""
+    # 1. Check the config before doing any slow work
+    if not _validate_config(cfg):
+        raise RuntimeError("Configuration validation failed.")
+    items = _load_build_items(cfg)
+    shared = cfg["vtpks"]["shared"]
+    write_to = Path(args.write_to)
+
+    # 2. Build the packages
+    if args.build:
+        with _timed("Shared VTPK processing. Shared config stream"):
+            _build_all(shared, items, write_to, report)
+
+    # 3. Publish them
+    if args.publish:
+        with _timed("Shared vector tile package publishing"):
+            _publish_all(shared, items, write_to, report)
+
+    # 4. Clean up old hosted items
+    if args.cleanup or args.plan_remote:
+        with _timed("Hosted file cleanup"):
+            _cleanup_remote(shared, items, args.plan_remote, report)
+
+
+def main():
+    """Main entry point for the vector tile package build and publish script."""
+    args = _parse_args()
+    config_path = Path(args.config).resolve()
+    cfg = _load_config(config_path)
+
+    # RunReport writes the dashboard summary when the block exits, even on error
+    with RunReport(report_directory(cfg, config_path),
+                   "vtpks", _mode_label(args)) as report:
+        _run_workflow(args, cfg, report)
 
 
 if __name__ == "__main__":
